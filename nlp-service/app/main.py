@@ -26,7 +26,7 @@ from . import config
 from .chunker import chunk as do_chunk
 from .detect import ALL_TYPES, detect as do_detect, get_nlp
 from .embed import EmbedError, embed as do_embed, ollama_status
-from .extract import ExtractError, extract as do_extract
+from .extract import ExtractError, extract as do_extract, soffice_path
 
 
 @asynccontextmanager
@@ -102,6 +102,7 @@ def health():
         "ollama": ollama_status(),
         "embed_dims": config.EMBED_DIMS,
         "token_configured": bool(config.SERVICE_TOKEN),
+        "libreoffice": soffice_path() is not None,
     }
 
 

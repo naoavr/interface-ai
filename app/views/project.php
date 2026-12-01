@@ -1,5 +1,5 @@
 <?php
-/** IDDMask v1.3.0 — projeto: pastas, números, envio de ficheiros e documentos */
+/** IDDMask v1.6.0 — projeto: pastas, números, envio de ficheiros e documentos */
 defined('IDDMASK') || exit;
 use IDDMask\Web\View as V;
 $pid = (int) $project['id'];
@@ -75,21 +75,30 @@ $cachePct = $inputAll > 0 ? round(100 * (int) $u['cache_read'] / $inputAll) : 0;
       <span><strong>Arraste ficheiros ou pastas</strong> para aqui<?= $folder ? ' (entram em «' . V::e($folder['name']) . '»)' : '' ?></span>
       <label class="btn sm">Escolher ficheiros<input class="hidden js-files" type="file" multiple></label>
       <label class="btn sm">Escolher pasta<input class="hidden js-folder" type="file" webkitdirectory multiple></label>
-      <span class="muted small wfull">PDF, DOCX, XLSX, PPTX, HTML, TXT, CSV e imagens · até <?= (int) $maxMb ?> MB por ficheiro · ficam cifrados e nada sai do servidor antes de mascarado</span>
+      <span class="muted small wfull">PDF, Word, Excel, PowerPoint (incl. .doc, .xls, .ppt), OpenDocument, RTF, HTML, TXT, CSV e imagens · até <?= (int) $maxMb ?> MB por ficheiro · ficam cifrados e nada sai do servidor antes de mascarado</span>
     </div>
     <div class="upq js-upq"></div>
 
+    <?php $readyHere = count(array_filter($documents, static fn($x) => $x['status'] === 'ready')); ?>
+    <?php if ($readyHere): ?>
+    <form class="selbar" id="selform" method="get" action="/p/<?= $pid ?>/chat">
+      <span class="muted small js-selcount">Selecione documentos prontos para perguntar só sobre eles.</span>
+      <button class="btn sm primary js-selask" type="submit" disabled>Perguntar sobre os selecionados</button>
+    </form>
+    <?php endif; ?>
     <div class="card tbl-wrap">
       <?php if (!$documents): ?>
         <div class="empty">Ainda não há documentos aqui.</div>
       <?php else: ?>
       <table class="tbl">
         <thead><tr>
+          <th class="sel"><?php if ($readyHere): ?><input type="checkbox" class="js-selall" aria-label="Selecionar todos os documentos prontos"><?php endif; ?></th>
           <th>Documento</th><th>Pasta</th><th class="num">Páginas</th><th class="num">Entidades</th><th>Estado</th><th class="act">Ações</th>
         </tr></thead>
         <tbody>
         <?php foreach ($documents as $doc): [$label, $cls] = V::STATUS[$doc['status']] ?? [$doc['status'], 'grey']; ?>
           <tr data-doc="<?= (int) $doc['id'] ?>">
+            <td class="sel"><?php if ($doc['status'] === 'ready'): ?><input type="checkbox" class="js-sel" form="selform" name="docs[]" value="<?= (int) $doc['id'] ?>" aria-label="Selecionar <?= V::e($doc['original_name']) ?>"><?php endif; ?></td>
             <td class="name"><?= V::e($doc['original_name']) ?><div class="muted small"><?= V::bytes((int) $doc['size_bytes']) ?><?= $doc['ocr_used'] ? ' · OCR' : '' ?></div></td>
             <td class="muted"><?= V::e($doc['folder_path'] ?? '—') ?></td>
             <td class="num"><?= (int) $doc['page_count'] ?: '—' ?></td>

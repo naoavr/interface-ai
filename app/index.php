@@ -1,6 +1,6 @@
 <?php
 /**
- * IDDMask v1.5.0 — ponto de entrada web (raiz do projeto)
+ * IDDMask v1.6.0 — ponto de entrada web (raiz do projeto)
  * O nginx encaminha para aqui tudo o que não é ficheiro de /assets.
  */
 declare(strict_types=1);
@@ -33,6 +33,10 @@ $routes = [
     ['GET',  '#^/login$#',                    fn() => $pages->loginForm()],
     ['POST', '#^/login$#',                    fn() => $pages->loginPost()],
     ['POST', '#^/logout$#',                   fn() => $pages->logout()],
+    ['GET',  '#^/forgot$#',                   fn() => $pages->forgotForm()],
+    ['POST', '#^/forgot$#',                   fn() => $pages->forgotPost()],
+    ['GET',  '#^/reset$#',                    fn() => $pages->resetForm()],
+    ['POST', '#^/reset$#',                    fn() => $pages->resetPost()],
     ['GET',  '#^/login/2fa$#',                fn() => $pages->login2faForm()],
     ['POST', '#^/login/2fa$#',                fn() => $pages->login2faPost()],
     ['GET',  '#^/account/2fa$#',              fn() => $pages->account2fa()],
@@ -47,6 +51,7 @@ $routes = [
     ['POST', '#^/p/(\d+)/folder$#',           fn($id) => $pages->folderCreate((int) $id)],
     ['GET',  '#^/p/(\d+)/settings$#',         fn($id) => $pages->projectSettings((int) $id)],
     ['POST', '#^/p/(\d+)/settings$#',         fn($id) => $pages->projectSettingsPost((int) $id)],
+    ['POST', '#^/p/(\d+)/reprocess$#',        fn($id) => $pages->projectReprocess((int) $id)],
     ['POST', '#^/p/(\d+)/delete$#',           fn($id) => $pages->projectDelete((int) $id)],
     ['GET',  '#^/p/(\d+)/chat$#',             fn($id) => $pages->chat((int) $id)],
     ['GET',  '#^/p/(\d+)/analysis$#',         fn($id) => $pages->analysis((int) $id)],

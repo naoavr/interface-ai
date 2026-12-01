@@ -1,6 +1,6 @@
 <?php
 /**
- * IDDMask v1.3.0 — pedido, resposta, sessão, CSRF e autenticação web
+ * IDDMask v1.6.0 — pedido, resposta, sessão, CSRF e autenticação web
  *
  * Pensado para correr atrás de um túnel Cloudflare: o nginx só escuta
  * localmente, o IP real chega em CF-Connecting-IP (tratado pelo nginx)
@@ -93,11 +93,16 @@ final class Http
         if (empty($_SESSION['uid'])) {
             return null;
         }
-        $u = $app->db->one('SELECT id, email, name, role, active FROM users WHERE id = ?', [(int) $_SESSION['uid']]);
-        if (!$u || !(int) $u['active']) {
+        $u = $app->db->one(
+            'SELECT id, email, name, role, active, UNIX_TIMESTAMP(password_changed_at) AS pw_changed FROM users WHERE id = ?',
+            [(int) $_SESSION['uid']]
+        );
+        // conta desativada, ou palavra-passe mudada depois deste login (ex.: recuperação por email)
+        if (!$u || !(int) $u['active'] || (int) ($_SESSION['login_at'] ?? 0) < (int) $u['pw_changed']) {
             self::logout();
             return null;
         }
+        unset($u['pw_changed']);
         $u['id'] = (int) $u['id'];
         return self::$user = $u;
     }
@@ -159,6 +164,12 @@ final class Http
             [mb_strtolower(trim($email))]
         );
         return $byIp >= 10 || $byEmail >= 5;
+    }
+
+    /** Endereço público da plataforma, para ligações nos emails. Nunca vem do pedido (Host pode ser forjado). */
+    public static function baseUrl(App $app): string
+    {
+        return rtrim($app->config->str('web', 'base_url'), '/');
     }
 
     public static function ipBin(): ?string

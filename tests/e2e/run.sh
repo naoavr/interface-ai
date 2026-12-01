@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =====================================================================
-# IDDMask v1.5.0 — teste de ponta a ponta (multi-utilizador, isolamento,
+# IDDMask v1.6.0 — teste de ponta a ponta (multi-utilizador, isolamento,
 # mascaramento, cache). NÃO correr em produção: usa uma BD de teste.
 #
 # Requisitos: serviço NLP a correr, tests/e2e/fakes.py a correr
@@ -123,6 +123,31 @@ expect "conversa mantém o modelo (cache)" "$(python3 -c "import json;print([jso
 for i in $(seq 1 10); do $C ask ana@teste.pt "$PC" "Pergunta de seguimento número $i sobre o IBAN" --conv="$CONV" >/dev/null; done
 expect "mensagens antigas resumidas" "$(grep -c 'Resume a conversa' "$FAKE_LOG")" "1"
 expect "resumo enviado no pedido seguinte" "$(python3 -c "import json;b=[json.loads(l)['body'] for l in open('$FAKE_LOG')][-1];print(any('Resumo da parte anterior' in x['text'] for x in b['system']), len(b['messages']))")" "True 13"
+
+echo "== v1.6.0: nomes em maiúsculas e apelidos sozinhos"
+PN=$($C project:add ana@teste.pt "Projeto nomes" --no-review | grep -o '[0-9]\+')
+printf 'CONTRATO DE ARRENDAMENTO\nSenhorio: RUI MANUEL TAVARES, NIF 123456789.\nO Tavares entrega as chaves. Assinado: TAVARES.\n' > "$TMP/nomes.txt"
+$C doc:add ana@teste.pt "$PN" "$TMP/nomes.txt" >/dev/null; $C worker --once >/dev/null
+RN=$($C ask ana@teste.pt "$PN" "Quem entrega as chaves, o Tavares?")
+expect "apelido sozinho tem o marcador do nome completo" "$RN" "\[PESSOA_1\]"
+expect "nenhum Tavares enviado à API" "$(grep -c -i 'tavares' "$FAKE_LOG")" "^0$"
+
+echo "== v1.6.0: formatos antigos (LibreOffice)"
+if command -v soffice >/dev/null; then
+  printf 'Ata. Presente: Sofia Marques Duarte, telemóvel 934 555 666.\n' > "$TMP/ata.txt"
+  soffice "-env:UserInstallation=file://$TMP/lo" --headless --convert-to doc --outdir "$TMP" "$TMP/ata.txt" >/dev/null 2>&1
+  $C doc:add ana@teste.pt "$PN" "$TMP/ata.doc" >/dev/null; $C worker --once >/dev/null
+  expect ".doc extraído e indexado" "$($C doc:list ana@teste.pt "$PN" | grep 'ata.doc')" "ready"
+else
+  echo "  (sem LibreOffice: teste de .doc ignorado)"
+fi
+
+echo "== v1.6.0: reprocessar projeto"
+expect "documentos na fila" "$($C project:reprocess ana@teste.pt "$PA" --no-review)" "2 documento"
+$C worker --once >/dev/null
+expect "documentos prontos de novo" "$($C doc:list ana@teste.pt "$PA" | grep -c ready)" "2"
+expect "marcadores mantêm-se depois de reprocessar" "$($C ask ana@teste.pt "$PA" "O Carlos Manuel Ribeiro tem IBAN?")" "\[PESSOA_1\]"
+expect "Bruno não reprocessa projeto da Ana" "$($C project:reprocess bruno@teste.pt "$PA" 2>&1)" "não encontrado"
 
 echo "== apagar conta"
 expect "conta do Bruno apagada" "$($C user:delete bruno@teste.pt --yes)" "apagada"

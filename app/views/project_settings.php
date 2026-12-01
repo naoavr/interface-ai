@@ -1,5 +1,5 @@
 <?php
-/** IDDMask v1.5.0 — definições do projeto */
+/** IDDMask v1.6.0 — definições do projeto */
 defined('IDDMASK') || exit;
 use IDDMask\Web\View as V;
 use IDDMask\Text;
@@ -69,11 +69,23 @@ $active = $types ?: $defaultTypes;
             <label class="check"><input type="checkbox" name="types[]" value="<?= $t ?>" <?= in_array($t, $active, true) ? 'checked' : '' ?>> <?= V::e(V::TYPES[$t]) ?></label>
           <?php endforeach; ?>
         </div>
-        <p class="muted small">Organizações e locais estão desligados por omissão porque retiram contexto útil (ex.: «Autoridade Tributária», «Aveiro»). As alterações aplicam-se aos documentos enviados a partir de agora. Termos específicos: use as <a href="/rules">regras</a>.</p>
+        <p class="muted small">Organizações e locais estão desligados por omissão porque retiram contexto útil (ex.: «Autoridade Tributária», «Aveiro»). As alterações aplicam-se aos documentos enviados a partir de agora; para as aplicar aos que já existem, use «Reprocessar documentos» abaixo. Termos específicos: use as <a href="/rules">regras</a>.</p>
         <div class="actions form-end"><button class="btn primary" type="submit">Guardar definições</button></div>
       </div>
     </section>
   </form>
+
+  <section class="card">
+    <div class="card-h"><h2>Reprocessar documentos</h2></div>
+    <form class="card-b js-confirm" data-confirm="Reprocessar todos os documentos do projeto? Ficam indisponíveis nas conversas até terminar." method="post" action="/p/<?= $pid ?>/reprocess">
+      <input type="hidden" name="_csrf" value="<?= V::e($csrf) ?>">
+      <p class="muted small">Volta a extrair, detetar e indexar todos os documentos com os tipos, as regras e a pontuação atuais. Os marcadores mantêm-se (o mesmo valor continua a ser o mesmo <span class="tok">[TIPO_N]</span>), por isso as conversas anteriores continuam válidas. Não gasta tokens da Anthropic: tudo corre no servidor.</p>
+      <?php if ((int) $project['review_required']): ?>
+        <label class="check"><input type="checkbox" name="skip_review" value="1"> Indexar sem nova revisão (as exclusões feitas antes na revisão perdem-se, exceto as gravadas como regras)</label>
+      <?php endif; ?>
+      <div class="actions form-end"><button class="btn" type="submit">Reprocessar documentos</button></div>
+    </form>
+  </section>
 
   <section class="card danger-zone">
     <div class="card-h"><h2>Apagar projeto</h2></div>

@@ -1,6 +1,6 @@
 <?php
 /**
- * IDDMask v1.5.0 — linha de comandos
+ * IDDMask v1.6.0 — linha de comandos
  *
  *   php iddmask.php migrate                          cria/atualiza o esquema
  *   php iddmask.php worker [--once]                  processa a fila (systemd)
@@ -17,6 +17,7 @@
  * Comandos de teste, sempre dentro da área do utilizador indicado:
  *   php iddmask.php project:add <email> <nome>
  *   php iddmask.php project:list <email>
+ *   php iddmask.php project:reprocess <email> <projeto> [--no-review]   reaplica tipos/regras aos documentos existentes
  *   php iddmask.php doc:add <email> <projeto> <ficheiro|pasta> [--folder=A/B]
  *   php iddmask.php doc:list <email> <projeto>
  *   php iddmask.php doc:review <email> <documento>
@@ -25,6 +26,10 @@
  *   php iddmask.php analysis <email> <projeto> [--folder=<id>] [--model=…] [--all]   análise em massa (Batch API)
  *   php iddmask.php meta <email> <projeto> [--de=…] [--ate=…] [--vmin=N] [--q=texto]   metadados (0 tokens)
  *   php iddmask.php usage <email>
+ *
+ * Chave-mestra (normalmente via /opt/iddmask/rotate-key.sh, que faz tudo):
+ *   php iddmask.php key:check                        verifica que tudo decifra e mostra as versões em uso
+ *   php iddmask.php key:rotate --to=N                recifra para master_key_N (já no app.ini)
  */
 declare(strict_types=1);
 
@@ -191,6 +196,35 @@ try {
     $app = App::boot();
 
     switch ($cmd) {
+        case 'key:check':
+            $r = (new \IDDMask\KeyRotation($app))->check();
+            out('Chave-mestra atual: versão ' . $app->crypto->currentVersion() . ' (configuradas: ' . implode(', ', $app->crypto->versions()) . ')');
+            foreach ($r['versions'] as $what => $byV) {
+                $parts = [];
+                foreach ($byV as $v => $c) {
+                    $parts[] = ($v === 0 ? 'outra versão' : "v{$v}") . ": {$c}";
+                }
+                out(str_pad($what, 12) . ($parts ? implode(', ', $parts) : '—'));
+            }
+            if ($r['errors']) {
+                foreach ($r['errors'] as $e) {
+                    out('  ERRO ' . $e);
+                }
+                fail(count($r['errors']) . ' valor(es) não decifram.');
+            }
+            out('Tudo decifra corretamente.');
+            break;
+
+        case 'key:rotate':
+            $to = (int) ($flags['to'] ?? 0);
+            if ($to < 1 || !in_array($to, $app->crypto->versions(), true)) {
+                fail('indique --to=N com master_key_N já presente em [crypto] no app.ini');
+            }
+            $n = (new \IDDMask\KeyRotation($app))->rotate($to);
+            out("Recifrado para a versão {$to}: {$n['projects']} projeto(s), {$n['api_keys']} chave(s) API, {$n['totp']} segredo(s) 2FA, {$n['rules']} regra(s).");
+            out("Falta: current_version = {$to} em [crypto] (o rotate-key.sh faz isto).");
+            break;
+
         case 'migrate':
             migrate($app);
             break;
@@ -272,6 +306,12 @@ try {
             foreach ($app->workspace(userId($app, $pos[0]))->projects() as $p) {
                 out(sprintf('%-4d %-40s %d documentos', $p['id'], $p['name'], $p['documents']));
             }
+            break;
+
+        case 'project:reprocess':
+            need($pos, 2, 'project:reprocess <email> <projeto> [--no-review]');
+            $r = $app->workspace(userId($app, $pos[0]))->reprocessProject((int) $pos[1], isset($flags['no-review']));
+            out("{$r['queued']} documento(s) na fila para reprocessar" . ($r['busy'] ? "; {$r['busy']} em processamento ignorado(s)" : '') . '.');
             break;
 
         case 'doc:add':

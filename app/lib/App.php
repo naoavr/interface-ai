@@ -46,6 +46,11 @@ final class App
         $this->nlp = $n;
     }
 
+    public function mailer(): Mailer
+    {
+        return new Mailer($this->config);
+    }
+
     public function users(): Users
     {
         return new Users($this);

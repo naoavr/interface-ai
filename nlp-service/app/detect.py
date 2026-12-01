@@ -1,5 +1,5 @@
 """
-IDDMask NLP Service v1.1.0
+IDDMask NLP Service v1.6.0
 Deteção de dados sensíveis em texto português.
 
 Fontes de deteção (por ordem de prioridade):
@@ -136,6 +136,14 @@ _NER_STOP = {
     "unipessoal", "dr", "dra", "eng", "enga", "prof", "sr", "sra", "telemóvel", "telemovel", "telefone",
     "email", "e-mail", "morada", "sede", "código postal", "codigo postal", "localidade", "considerando",
     "parágrafo", "paragrafo", "alínea", "alinea", "número", "numero", "página", "pagina", "total", "subtotal",
+}
+
+# Tipos de documento: um "nome" que comece por um destes é um título, não uma pessoa
+_DOC_WORDS = {
+    "relatório", "relatorio", "contrato", "ata", "fatura", "recibo", "proposta", "orçamento", "orcamento",
+    "anexo", "processo", "certidão", "certidao", "declaração", "declaracao", "procuração", "procuracao",
+    "acordo", "adenda", "aditamento", "ofício", "oficio", "memorando", "parecer", "projeto", "plano",
+    "regulamento", "caderno", "auto", "requerimento", "notificação", "notificacao", "minuta",
 }
 
 
@@ -317,12 +325,105 @@ def _ner(texts: list[str], types: set[str]) -> list[Entity]:
                 continue
             if value.casefold().rstrip(".") in _NER_STOP or value.casefold() in _NER_STOP:
                 continue
+            if etype == "PESSOA" and value.split()[0].casefold() in _DOC_WORDS:
+                continue  # "Relatório Girassol", "Contrato Lusitânia": título de documento, não pessoa
             if etype in ("PESSOA", "LOCAL") and len(value.split()) == 1 and value.isupper():
                 continue  # palavras isoladas em maiúsculas são quase sempre títulos ou siglas
             if etype == "ORGANIZACAO" and len(value.split()) == 1 and value.isupper() and len(value) <= 2:
                 continue
             score = 0.6 if etype == "PESSOA" else 0.5
             out.append(Entity(ti, s, e, value, etype, score, "ner", 1))
+    return out
+
+
+# Palavras de títulos e cabeçalhos que, em maiúsculas, o NER pode tomar por nomes
+_CAPS_STOP = _NER_STOP | {
+    "prestação", "prestacao", "serviços", "servicos", "objeto", "partes", "fatura", "recibo", "proposta",
+    "orçamento", "orcamento", "relatório", "relatorio", "ata", "acordo", "termos", "condições", "condicoes",
+    "gerais", "particulares", "declaração", "declaracao", "procuração", "procuracao", "notificação",
+    "notificacao", "sentença", "sentenca", "acórdão", "acordao", "processo", "certidão", "certidao",
+    "valor", "preço", "preco", "pagamento", "prazo", "vigência", "vigencia", "rescisão", "rescisao",
+    "confidencialidade", "disposições", "disposicoes", "finais", "capítulo", "capitulo", "secção", "seccao",
+    "introdução", "introducao", "conclusão", "conclusao", "resumo", "índice", "indice", "nota", "notas",
+    "importante", "atenção", "atencao", "urgente", "confidencial", "república", "republica", "portuguesa",
+    "ministério", "ministerio", "câmara", "camara", "municipal", "junta", "freguesia", "lisboa", "porto",
+}
+_CONNECTORS = {"de", "da", "do", "das", "dos", "e", "d'"}
+RE_CAPS_RUN = re.compile(rf"[{UP}]{{2,}}(?:[ \-]+[{UP}]{{2,}})+")
+
+
+def _title_copy(text: str) -> str | None:
+    """Cópia do texto com as palavras em MAIÚSCULAS em Título (mesmo comprimento) para o NER."""
+    def fix(m: re.Match) -> str:
+        w = m.group()
+        t = w.lower() if w.lower() in _CONNECTORS else w[:1] + w[1:].lower()
+        return t if len(t) == len(w) else w
+    out = re.sub(rf"[{UP}]{{2,}}", fix, text)
+    return out if len(out) == len(text) and out != text else None
+
+
+def _ner_caps(texts: list[str], types: set[str]) -> list[Entity]:
+    """Nomes de pessoas escritos todos em MAIÚSCULAS (o spaCy só os reconhece em Título)."""
+    if "PESSOA" not in types:
+        return []
+    idx, alts = [], []
+    for ti, text in enumerate(texts):
+        if RE_CAPS_RUN.search(text):
+            alt = _title_copy(text)
+            if alt:
+                idx.append(ti)
+                alts.append(alt)
+    if not alts:
+        return []
+    out: list[Entity] = []
+    found = _ner(alts, {"PESSOA"})
+    for e in found:
+        ti = idx[e.text_index]
+        value = texts[ti][e.start:e.end]
+        words = value.split()
+        if not value.isupper() or not 2 <= len(words) <= 5:
+            continue
+        low = [w.casefold() for w in words]
+        if low[0] in _CONNECTORS or low[-1] in _CONNECTORS:
+            continue
+        if any(w in _CAPS_STOP for w in low):
+            continue
+        out.append(Entity(ti, e.start, e.end, value, "PESSOA", 0.5, "ner", 1))
+    return out
+
+
+def _surname_map(found: list[Entity]) -> dict[str, str]:
+    """apelido (casefold) -> nome completo normalizado, só para apelidos de UMA pessoa."""
+    full: dict[str, set[str]] = {}
+    for e in found:
+        if e.type != "PESSOA" or e.source != "ner":
+            continue
+        words = e.text.split()
+        if len(words) < 2:
+            continue
+        last = words[-1].strip(".,;:")
+        if len(last) < 3 or last.casefold() in _CAPS_STOP or last.casefold() in _CONNECTORS:
+            continue
+        key = last.casefold()
+        full.setdefault(key, set()).add(normalize("PESSOA", e.text))
+    return {k: next(iter(v)) for k, v in full.items() if len(v) == 1}
+
+
+def _surnames(texts: list[str], smap: dict[str, str]) -> list[Entity]:
+    """Apelidos usados sozinhos ("o Ribeiro", "RIBEIRO") de pessoas já detetadas pelo nome completo.
+
+    O valor normalizado é o do nome completo, para o PHP lhes dar o MESMO marcador.
+    Um apelido partilhado por duas pessoas diferentes é ignorado (seria ambíguo).
+    """
+    out: list[Entity] = []
+    for key, norm in smap.items():
+        forms = {key[:1].upper() + key[1:], key.upper()}
+        for form in forms:
+            rx = re.compile(r"(?<![\w])" + re.escape(form) + r"(?![\w])")
+            for ti, text in enumerate(texts):
+                for m in rx.finditer(text):
+                    out.append(Entity(ti, m.start(), m.end(), m.group(), "PESSOA", 0.5, "propagated", 1,
+                                      normalized=norm))
     return out
 
 
@@ -385,8 +486,11 @@ def detect(texts: list[str], types: list[str] | None = None,
     for ti, text in enumerate(texts):
         cands += _patterns(ti, text, active)
     ner_found = _ner(texts, active)
+    ner_found += _ner_caps(texts, active)
     cands += ner_found
     cands += _propagate(texts, ner_found)
+    smap = _surname_map(ner_found) if "PESSOA" in active else {}
+    cands += _surnames(texts, smap)
 
     cands = [
         c for c in cands
@@ -397,6 +501,8 @@ def detect(texts: list[str], types: list[str] | None = None,
     out: list[list[dict]] = [[] for _ in texts]
     for e in resolved:
         e.score = min(e.score, 1.0)
-        e.normalized = normalize(e.type, e.text)
+        if e.type == "PESSOA" and not e.normalized and len(e.text.split()) == 1:
+            e.normalized = smap.get(e.text.strip(".,;:").casefold(), "")
+        e.normalized = e.normalized or normalize(e.type, e.text)
         out[e.text_index].append(e.public())
     return out

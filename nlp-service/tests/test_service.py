@@ -1,9 +1,13 @@
 """
-IDDMask NLP Service v1.1.0 — testes
+IDDMask NLP Service v1.6.0 — testes
 Correr:  SPACY_MODEL=pt_core_news_sm SERVICE_TOKEN=teste pytest -q
 """
 import io
 import os
+import shutil
+import subprocess
+
+import pytest
 
 os.environ.setdefault("SERVICE_TOKEN", "teste")
 os.environ.setdefault("SPACY_MODEL", "pt_core_news_sm")
@@ -158,3 +162,58 @@ def test_embed_dims_check(monkeypatch):
         assert False
     except emb.EmbedError:
         pass
+
+
+def test_all_caps_names_and_surnames():
+    t = ["CONTRATO DE PRESTAÇÃO DE SERVIÇOS\n"
+         "Presentes: ANTÓNIO JOSÉ DA SILVA e Joana Ferreira Lopes.\n"
+         "O SILVA abriu a sessão e a Lopes aceitou. Assinatura: Silva."]
+    res = detect(t, types=["PESSOA"])[0]
+    got = {e["text"]: e for e in res}
+    assert "ANTÓNIO JOSÉ DA SILVA" in got
+    assert not any("CONTRATO" in e["text"] or "SERVIÇOS" in e["text"] for e in res)
+    # apelidos sozinhos com o normalizado do nome completo (o PHP dá o mesmo marcador)
+    assert got["SILVA"]["normalized"] == "antónio josé da silva"
+    assert got["Silva"]["normalized"] == "antónio josé da silva"
+    assert got["Lopes"]["normalized"] == "joana ferreira lopes"
+
+
+def test_ambiguous_surname_not_merged():
+    res = detect(["Ana Ribeiro e Carlos Ribeiro reuniram-se. O Ribeiro saiu cedo."], types=["PESSOA"])[0]
+    lone = [e for e in res if e["text"] == "Ribeiro"]
+    assert all(e["normalized"] == "ribeiro" for e in lone)   # não é atribuído a nenhum dos dois
+
+
+@pytest.mark.skipif(not shutil.which("soffice"), reason="LibreOffice não instalado")
+def test_legacy_formats(tmp_path):
+    from docx import Document
+    from openpyxl import Workbook
+    d = Document()
+    d.add_paragraph("Contrato com Maria Fernandes, NIF 123456789.")
+    d.save(tmp_path / "a.docx")
+    wb = Workbook()
+    wb.active["A1"] = "Cliente"
+    wb.active["B1"] = "Rui Tavares 912345678"
+    wb.save(tmp_path / "b.xlsx")
+    for src, fmt in (("a.docx", "doc"), ("a.docx", "odt"), ("a.docx", "rtf"), ("b.xlsx", "xls"), ("b.xlsx", "ods")):
+        subprocess.run(["soffice", f"-env:UserInstallation=file://{tmp_path}/lo", "--headless",
+                        "--convert-to", fmt, "--outdir", str(tmp_path), str(tmp_path / src)],
+                       check=True, capture_output=True, timeout=180)
+    client = TestClient(app)
+    for name, needle in (("a.doc", "123456789"), ("a.odt", "Maria Fernandes"), ("a.rtf", "123456789"),
+                         ("b.xls", "Rui Tavares"), ("b.ods", "912345678")):
+        data = (tmp_path / name).read_bytes()
+        r = client.post("/extract", headers=H, files={"file": (name, io.BytesIO(data), "application/octet-stream")})
+        assert r.status_code == 200, (name, r.text)
+        j = r.json()
+        assert j["ext"] == "." + name.split(".")[1] and j.get("converted_from")
+        assert needle in " ".join(p["text"] for p in j["pages"]), name
+    # ficheiro corrompido: nunca rebenta o serviço (500)
+    r = client.post("/extract", headers=H, files={"file": ("x.doc", io.BytesIO(b"lixo" * 10), "application/msword")})
+    assert r.status_code in (415, 200)
+
+
+def test_document_titles_not_people():
+    res = detect(["Relatório Girassol. Responsável: Marta Sousa Pinto."], types=["PESSOA"])[0]
+    assert ("PESSOA", "Marta Sousa Pinto") in _types(res)
+    assert not any("Girassol" in e["text"] for e in res)

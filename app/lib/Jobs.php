@@ -65,7 +65,8 @@ final class Jobs
         try {
             switch ($job['type']) {
                 case 'process_document':
-                    $this->app->workspace((int) $job['user_id'])->indexer()->process((int) $docId);
+                    $payload = json_decode((string) $job['payload'], true) ?: [];
+                    $this->app->workspace((int) $job['user_id'])->indexer()->process((int) $docId, !empty($payload['skip_review']));
                     break;
                 case 'reindex_document':
                     $ws = $this->app->workspace((int) $job['user_id']);

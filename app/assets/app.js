@@ -1,4 +1,4 @@
-/* IDDMask v1.5.0 — comportamento da interface (sem dependências) */
+/* IDDMask v1.6.0 — comportamento da interface (sem dependências) */
 (function () {
   'use strict';
   var csrf = document.body.getAttribute('data-csrf') || '';
@@ -26,6 +26,29 @@
       if (t) { t.classList.toggle('hidden'); }
     });
   });
+
+  // ---------------------------------------------------------------- selecionar documentos para perguntar
+  var selAsk = $('.js-selask');
+  if (selAsk) {
+    var selCount = $('.js-selcount');
+    var selAll = $('.js-selall');
+    var selHint = selCount.textContent;
+    var selUpdate = function () {
+      var boxes = $$('.js-sel');
+      var n = boxes.filter(function (b) { return b.checked; }).length;
+      selAsk.disabled = n === 0;
+      selCount.textContent = n ? n + ' documento(s) selecionado(s).' : selHint;
+      if (selAll) { selAll.checked = n > 0 && n === boxes.length; selAll.indeterminate = n > 0 && n < boxes.length; }
+    };
+    $$('.js-sel').forEach(function (b) { b.addEventListener('change', selUpdate); });
+    if (selAll) {
+      selAll.addEventListener('change', function () {
+        $$('.js-sel').forEach(function (b) { b.checked = selAll.checked; });
+        selUpdate();
+      });
+    }
+    selUpdate();
+  }
 
   // ---------------------------------------------------------------- envio de ficheiros e pastas
   var drop = $('.js-drop');

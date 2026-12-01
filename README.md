@@ -1,4 +1,4 @@
-# IDDMask v1.5.0 — plataforma intermediária e confidencial entre utilizadores e IA
+# IDDMask v1.6.0 — plataforma intermediária e confidencial entre utilizadores e IA
 
 Deteta e mascara dados confidenciais antes de qualquer envio à IA. Organiza documentos por projetos e pastas, pesquisa localmente com vetores e reidentifica as respostas só para o dono. É multi-utilizador, com isolamento total entre contas, e cada utilizador pode usar a sua própria chave da API Anthropic.
 
@@ -7,6 +7,7 @@ interface-ai/
 ├── install.sh                     instalação/atualização nativa (sem Docker)
 ├── update.sh                      atualizações a partir das tags do GitHub (corre como root, via systemd)
 ├── backup.sh                      cópias de segurança diárias e restauro (corre como root, via systemd)
+├── rotate-key.sh                  rotação da chave-mestra (corre como root, à mão)
 ├── config/
 │   ├── nlp.env.example            modelo de /etc/iddmask/nlp.env
 │   ├── nginx-iddmask.conf         site nginx (só local, atrás do túnel Cloudflare)
@@ -18,7 +19,7 @@ interface-ai/
 │   └── iddmask-update-check.timer/.service verificação periódica e atualização automática
 ├── sql/
 │   ├── schema.sql                 esquema completo (MariaDB 11.7+)
-│   └── migrations/1.2.0.sql       atualização de instalações 1.0/1.1
+│   └── migrations/                atualizações do esquema (1.2.0, 1.5.0, 1.6.0)
 ├── app/                           aplicação PHP (sem frameworks) -> /var/www/iddmask (raiz web)
 │   ├── index.php                  ponto de entrada web
 │   ├── assets/                    CSS, JS e ícone (sem recursos externos)
@@ -28,10 +29,38 @@ interface-ai/
 ├── nlp-service/                   API interna em Python (extração, OCR, deteção, blocos, embeddings)
 └── tests/
     ├── e2e/                       teste de ponta a ponta + servidores falsos (Ollama, Anthropic)
-    ├── ui/                        teste da interface no browser
+    ├── ui/                        testes da interface no browser + servidor SMTP falso
     ├── update/                    teste do atualizador (repositório e instalador falsos)
-    └── backup/                    teste das cópias de segurança
+    ├── backup/                    teste das cópias de segurança
+    └── rotate/                    teste da rotação da chave-mestra
 ```
+
+## Alterações na v1.6.0
+
+Resolve as limitações conhecidas da v1.5.0.
+
+- **Formatos antigos e abertos**: `.doc`, `.xls`, `.ppt`, `.odt`, `.ods`, `.odp` e `.rtf` são convertidos pelo LibreOffice sem interface, no servidor, antes da extração. O instalador instala o LibreOffice (writer, calc e impress, sem interface gráfica).
+- **Reprocessar o projeto** (em **Definições do projeto**): volta a extrair, detetar e indexar todos os documentos com os tipos, as regras e a pontuação atuais.
+  - Os marcadores mantêm-se, por isso as conversas anteriores continuam válidas.
+  - Não gasta tokens da Anthropic.
+  - Em projetos com revisão, pode-se indexar logo sem nova revisão.
+- **Perguntar sobre documentos escolhidos**: caixas de seleção na lista do projeto e o botão «Perguntar sobre os selecionados». Só esses documentos seguem para a IA, e a conversa mostra o âmbito.
+- **Rotação da chave-mestra**: `sudo /opt/iddmask/rotate-key.sh`.
+  - Recifra, numa só transação, as chaves dos projetos, as chaves API, os segredos 2FA e as regras.
+  - Os documentos não precisam de ser recifrados.
+  - As chaves antigas ficam no `app.ini`, porque são precisas para restaurar cópias anteriores.
+- **Recuperação da palavra-passe por email** («Esqueci-me da palavra-passe» no login).
+  - Aparece só com `[mail]` e `[web] base_url` configurados.
+  - A ligação vale 1 hora e serve uma só vez.
+  - A resposta é igual quer o email exista quer não.
+  - Há limite de pedidos (3 por conta e 10 por IP, por hora).
+  - Mudar a palavra-passe, por este meio ou na conta, termina as outras sessões abertas. O 2FA continua a ser pedido.
+- **Melhor deteção de nomes**:
+  - nomes escritos todos em maiúsculas («RUI MANUEL TAVARES»);
+  - apelidos usados sozinhos («o Tavares», «TAVARES»), com o mesmo marcador do nome completo;
+  - um apelido partilhado por duas pessoas do mesmo texto não é atribuído a nenhuma;
+  - títulos de documentos («Relatório Girassol») deixam de ser tomados por pessoas.
+- Esquema 1.6.0, aplicado automaticamente pela migração `sql/migrations/1.6.0.sql`.
 
 ## Alterações na v1.5.0
 
@@ -221,6 +250,46 @@ sudo /opt/iddmask/backup.sh restore /var/backups/iddmask/iddmask-…      # ✎ 
 
 O restauro verifica a integridade (SHA-256), para o worker, repõe a base de dados e os ficheiros (os atuais ficam numa pasta à parte) e volta a arrancar o worker.
 
+## Rotação da chave-mestra
+
+Convém rodar a chave-mestra se houver suspeita de que o `app.ini` foi copiado, ou por política (por exemplo, uma vez por ano):
+
+```bash
+sudo /opt/iddmask/backup.sh list               #   só leitura
+sudo /opt/iddmask/rotate-key.sh                # ✎ cria master_key_N, recifra e ativa (pede confirmação)
+sudo -u iddmask env IDDMASK_CONFIG=/etc/iddmask/app.ini php /var/www/iddmask/cli/iddmask.php key:check   #   só leitura
+```
+
+O `rotate-key.sh` faz, por esta ordem:
+
+1. uma cópia de segurança e uma cópia do `app.ini` atual (`app.ini.antes-rotacao-…`);
+2. acrescenta `master_key_N` a `[crypto]`;
+3. para o worker e o PHP-FPM (a plataforma fica parada uns segundos);
+4. recifra numa transação: se algo falhar, nada muda;
+5. muda `current_version`, volta a arrancar os serviços e verifica que tudo decifra.
+
+Depois, guarde o `app.ini` novo fora do servidor. **Não apague as chaves antigas**: são precisas para restaurar cópias de segurança anteriores à rotação. As cópias de segurança nunca incluem o `app.ini` nem as cópias `app.ini.antes-rotacao-…`.
+
+## Recuperação da palavra-passe por email
+
+Em `/etc/iddmask/app.ini`:
+
+```ini
+[web]
+base_url = https://iddmask.exemplo.pt      ; o endereço público do túnel
+
+[mail]
+host = smtp.exemplo.pt
+port = 587
+encryption = starttls                      ; starttls | ssl | none
+user = plataforma@exemplo.pt
+pass = "…"
+from = plataforma@exemplo.pt
+from_name = IDDMask
+```
+
+O endereço das ligações vem só do `base_url`, nunca do pedido, para que ninguém consiga gerar um email com uma ligação para outro site. Sem email configurado, a ligação «Esqueci-me da palavra-passe» não aparece e o administrador redefine a palavra-passe em **Administração**.
+
 ## Atualizações pelo GitHub
 
 ### Na primeira instalação (ou ao passar da v1.3.0 para a v1.4.0)
@@ -277,12 +346,17 @@ iddmask user:delete ana@exemplo.pt --yes                    # ✎ apaga a conta 
 
 # área de um utilizador (sempre isolada)
 iddmask project:add ana@exemplo.pt "Processo X" [--no-review]       # ✎
+iddmask project:reprocess ana@exemplo.pt 1 [--no-review]            # ✎ reaplica tipos e regras aos documentos existentes
 iddmask doc:add ana@exemplo.pt 1 /caminho/pasta [--folder=Base]     # ✎ importa a pasta com subpastas
 iddmask doc:list ana@exemplo.pt 1                                   #   só leitura
 iddmask doc:review ana@exemplo.pt 5                                 #   só leitura (mostra valores reais)
 iddmask doc:confirm ana@exemplo.pt 5 [--exclude=3,7]                # ✎
 iddmask ask ana@exemplo.pt 1 "pergunta" [--folder=<id>] [--conv=<id>]   # ✎ envia à IA (texto mascarado)
 iddmask usage ana@exemplo.pt                                        #   só leitura
+
+# chave-mestra (normalmente via rotate-key.sh)
+iddmask key:check                                                   #   só leitura
+iddmask key:rotate --to=N                                           # ✎ recifra para master_key_N
 ```
 
 ## Fluxo de um documento
@@ -321,7 +395,7 @@ curl -s -H "X-Service-Token: $T" -F "file=@contrato.pdf" -F "ocr=auto" \
 - `ocr`: `auto` (só faz OCR a páginas sem texto), `force` ou `off`.
 - `strip_repeated` (por omissão `true`) remove cabeçalhos e rodapés repetidos, incluindo "Página X de Y". Poupa tokens em todos os pedidos seguintes.
 - Devolve `pages[]`, `sha256` (para deduplicação), `ocr_used`, `removed_repeated_lines`, `chars`.
-- Formatos: pdf, docx, xlsx, pptx, html, txt, md, csv, png, jpg, tif, webp, bmp. Os formatos antigos (`.doc`, `.xls`, `.odt`) devolvem 415. A conversão por LibreOffice fica para uma versão seguinte, se for precisa.
+- Formatos: pdf, docx, xlsx, pptx, html, txt, md, csv, png, jpg, tif, webp, bmp e, convertidos pelo LibreOffice sem interface, doc, xls, ppt, odt, ods, odp e rtf (cada conversão usa um perfil temporário próprio; limite `CONVERT_TIMEOUT`, 180 s por omissão).
 
 ### POST /detect
 
@@ -372,6 +446,7 @@ O PHP grava cada vetor com `VEC_FromText(json_encode($vetor))`. O serviço recus
   - O texto em revisão está em `document_staging`, também cifrado.
 - As chaves API dos utilizadores e os termos das regras estão cifrados e ligados ao dono.
 - As palavras-passe usam Argon2id. O login demora o mesmo tempo quer o email exista ou não.
+- A recuperação por email guarda só o SHA-256 do código (validade de 1 h, uso único). Mudar a palavra-passe termina as outras sessões.
 - O serviço NLP, o Ollama e o MariaDB escutam só em `127.0.0.1`. Nunca os expor à Internet.
 - O nginx serve só `/assets` e o `index.php`; `lib/`, `cli/`, `views/` e ficheiros ocultos dão 404. Além disso, cada ficheiro de `lib/` e `views/` termina se for chamado diretamente, e o `cli/` só corre em linha de comandos.
 - A interface não carrega nada de fora (sem Google Fonts nem CDNs), e a CSP bloqueia scripts e estilos inline.
@@ -380,15 +455,15 @@ O PHP grava cada vetor com `VEC_FromText(json_encode($vetor))`. O serviço recus
 
 ## Limitações conhecidas
 
-- O NER do spaCy em português é razoável mas não perfeito. Pode falhar nomes raros, apelidos sozinhos ("o Silva disse…") e nomes em maiúsculas. O ecrã de revisão e as regras `always` compensam.
+- O NER do spaCy em português é razoável mas não perfeito. Desde a v1.6.0 apanha nomes em maiúsculas e apelidos sozinhos de pessoas já detetadas, mas pode falhar nomes raros ou um apelido que só aparece sozinho. O ecrã de revisão e as regras `always` compensam.
 - `ORGANIZACAO` e `LOCAL` estão desligados por omissão porque mascaram contexto útil ("Autoridade Tributária", "Aveiro"). Podem ser ativados por projeto (`projects.mask_types`).
 - Assinaturas, carimbos e fotografias em PDFs não são tratados. O texto extraído é a única coisa que alguma vez segue para a IA.
-- Rotação da chave-mestra: o esquema suporta várias versões (`master_key_2`…), mas a ferramenta de recifra ainda não existe. Não alterar `current_version` sem ela.
-- Batch API e extração de metadados por pasta ficam para o passo 4 (as tabelas já existem).
+- Durante o reprocessamento, os documentos ficam fora das conversas até estarem prontos de novo.
+- A conversão de formatos antigos depende do LibreOffice: ficheiros muito complexos podem perder formatação (só o texto interessa) e cada conversão tem um limite de 180 s (`CONVERT_TIMEOUT`).
 
 ## Testes
 
-Serviço NLP (12 testes):
+Serviço NLP (16 testes; o dos formatos antigos precisa do LibreOffice):
 
 ```bash
 cd /opt/iddmask/nlp-service
@@ -424,4 +499,14 @@ FAKE_LOG=/tmp/anthropic.log BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/camin
 
 Cópias de segurança (8 verificações, sem tocar no sistema): `tests/backup/run.sh`.
 
-O teste de ponta a ponta (`tests/e2e/run.sh`) tem agora 33 verificações, incluindo análise em massa, modelo automático e resumo do histórico. Precisa de `[app] batch_poll_delay = 0` no `app.ini` de teste.
+O teste de ponta a ponta (`tests/e2e/run.sh`) tem agora 40 verificações, incluindo análise em massa, modelo automático, resumo do histórico, nomes em maiúsculas, apelidos, `.doc` e reprocessamento. Precisa de `[app] batch_poll_delay = 0` no `app.ini` de teste.
+
+Funcionalidades da v1.6.0 no browser (23 verificações): recuperação da palavra-passe (resposta igual para emails desconhecidos, ligação de uso único, fim das sessões antigas), perguntas sobre documentos selecionados, reprocessar e isolamento. Precisa do SMTP falso e de `[mail]`/`[web]` no `app.ini` de teste (ver o cabeçalho do ficheiro):
+
+```bash
+python3 tests/ui/fake_smtp.py /tmp/mails.jsonl 2525 &
+MAIL_LOG=/tmp/mails.jsonl FAKE_LOG=/tmp/anthropic.log BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/ui/ui_v16_test.py
+```
+
+Rotação da chave-mestra (15 verificações), sobre a BD deixada pelo teste de ponta a ponta e com uma cópia do `app.ini`: `IDDMASK_CONFIG=/caminho/teste.ini tests/rotate/run.sh`. No fim, essa BD fica cifrada com chaves que só existem na cópia (já apagada): recrie-a antes de outros testes.
+

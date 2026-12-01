@@ -17,6 +17,7 @@ expect() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 — obtido: $2"; fi; }
 
 mkdir -p "$T/etc/iddmask" "$T/data/storage/u1/p1"
 echo "master_key_1 = segredo" > "$T/etc/iddmask/app.ini"
+echo "master_key_1 = segredo" > "$T/etc/iddmask/app.ini.antes-rotacao-20261201-000000"
 echo "chave" > "$T/etc/iddmask/deploy_key"
 echo "BACKUP_DIR=$T/backups" > "$T/etc/iddmask/backup.conf"
 head -c 20000 /dev/urandom > "$T/data/storage/u1/p1/1.bin"

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =====================================================================
-# IDDMask v1.5.0 — cópias de segurança (corre como root, via systemd)
+# IDDMask v1.6.0 — cópias de segurança (corre como root, via systemd)
 #
 #   backup.sh run                  faz uma cópia completa agora
 #   backup.sh list                 lista as cópias existentes
@@ -104,7 +104,7 @@ run_backup() {
   fi
   local excl=(--exclude=deploy_key)
   if [ "$INCLUDE_MASTER_KEY" != "1" ]; then
-    excl+=(--exclude=app.ini)
+    excl+=(--exclude=app.ini --exclude='app.ini.*' --exclude='.app.ini.*')   # incl. cópias da rotação (rotate-key.sh)
   fi
   tar -C "$(dirname "$ETC")" "${excl[@]}" -czf "${tmp}/config.tar.gz" "$(basename "$ETC")"
 

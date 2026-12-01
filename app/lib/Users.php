@@ -102,8 +102,109 @@ final class Users
         if (mb_strlen($password) < 10) {
             throw new UserError('A palavra-passe tem de ter pelo menos 10 caracteres.');
         }
-        $this->app->db->run('UPDATE users SET password_hash = ? WHERE id = ?', [self::hashPassword($password), $userId]);
+        // password_changed_at termina as sessões abertas antes desta alteração (Http::user)
+        $this->app->db->run(
+            'UPDATE users SET password_hash = ?, password_changed_at = UTC_TIMESTAMP() WHERE id = ?',
+            [self::hashPassword($password), $userId]
+        );
+        $this->app->db->run('UPDATE password_resets SET used_at = UTC_TIMESTAMP() WHERE user_id = ? AND used_at IS NULL', [$userId]);
         $this->app->audit($userId, null, 'password_changed');
+    }
+
+    // ------------------------------------------------------------------
+    // Recuperação da palavra-passe por email
+    // ------------------------------------------------------------------
+    public const RESET_TTL_MINUTES = 60;
+
+    /**
+     * Pede a recuperação. Devolve SEMPRE sem erro visível (não revela se o email existe).
+     * Limites: 3 pedidos por conta e 10 por IP, por hora.
+     * @return bool se foi enviado um email (só para testes/registo; não mostrar ao utilizador)
+     */
+    public function requestPasswordReset(string $email, string $baseUrl, ?string $ipBin): bool
+    {
+        $email = mb_strtolower(trim($email));
+        $db = $this->app->db;
+        if ($ipBin !== null) {
+            $byIp = (int) $db->value(
+                "SELECT COUNT(*) FROM audit_log WHERE action = 'password_reset_requested' AND ip = ?
+                 AND created_at > UTC_TIMESTAMP() - INTERVAL 1 HOUR",
+                [$ipBin]
+            );
+            if ($byIp >= 10) {
+                return false;
+            }
+        }
+        $u = filter_var($email, FILTER_VALIDATE_EMAIL)
+            ? $db->one('SELECT id, name, email, active FROM users WHERE email = ?', [$email]) : null;
+        $this->app->audit($u ? (int) $u['id'] : null, null, 'password_reset_requested');
+        if (!$u || !(int) $u['active']) {
+            return false;
+        }
+        $uid = (int) $u['id'];
+        $recent = (int) $db->value(
+            'SELECT COUNT(*) FROM password_resets WHERE user_id = ? AND created_at > UTC_TIMESTAMP() - INTERVAL 1 HOUR', [$uid]
+        );
+        if ($recent >= 3) {
+            return false;
+        }
+        $token = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
+        $db->run('UPDATE password_resets SET used_at = UTC_TIMESTAMP() WHERE user_id = ? AND used_at IS NULL', [$uid]);
+        $db->run(
+            'INSERT INTO password_resets (user_id, token_hash, expires_at) VALUES (?, ?, UTC_TIMESTAMP() + INTERVAL ' . self::RESET_TTL_MINUTES . ' MINUTE)',
+            [$uid, hash('sha256', $token, true)]
+        );
+        $link = rtrim($baseUrl, '/') . '/reset?t=' . $token;
+        $body = "Olá {$u['name']},\n\n"
+            . "Foi pedida a recuperação da palavra-passe da sua conta IDDMask ({$u['email']}).\n\n"
+            . "Para definir uma palavra-passe nova, abra esta ligação (válida durante " . self::RESET_TTL_MINUTES . " minutos e só uma vez):\n\n"
+            . "{$link}\n\n"
+            . "Se não foi você, ignore esta mensagem: a palavra-passe atual mantém-se.\n"
+            . "Se a conta tiver verificação em dois passos, o código continua a ser pedido ao entrar.\n";
+        try {
+            $this->app->mailer()->send($u['email'], 'IDDMask — recuperação da palavra-passe', $body);
+        } catch (\Throwable $e) {
+            error_log('IDDMask email: ' . $e->getMessage());
+            $this->app->audit($uid, null, 'password_reset_mail_failed');
+            return false;
+        }
+        return true;
+    }
+
+    /** Devolve o id do utilizador se o código for válido (sem o gastar). */
+    public function resetTokenUser(string $token): ?int
+    {
+        if ($token === '' || strlen($token) > 100) {
+            return null;
+        }
+        $uid = $this->app->db->value(
+            'SELECT r.user_id FROM password_resets r JOIN users u ON u.id = r.user_id
+             WHERE r.token_hash = ? AND r.used_at IS NULL AND r.expires_at > UTC_TIMESTAMP() AND u.active = 1',
+            [hash('sha256', $token, true)]
+        );
+        return $uid ? (int) $uid : null;
+    }
+
+    /** Define a palavra-passe nova com o código do email (uma só vez). */
+    public function resetPassword(string $token, string $password): int
+    {
+        $uid = $this->resetTokenUser($token);
+        if ($uid === null) {
+            throw new UserError('A ligação de recuperação é inválida ou expirou. Peça uma nova.');
+        }
+        if (mb_strlen($password) < 10) {
+            throw new UserError('A palavra-passe tem de ter pelo menos 10 caracteres.');
+        }
+        $n = $this->app->db->run(
+            'UPDATE password_resets SET used_at = UTC_TIMESTAMP() WHERE token_hash = ? AND used_at IS NULL',
+            [hash('sha256', $token, true)]
+        )->rowCount();
+        if ($n < 1) {
+            throw new UserError('A ligação de recuperação já foi usada.');
+        }
+        $this->setPassword($uid, $password);
+        $this->app->audit($uid, null, 'password_reset_done');
+        return $uid;
     }
 
     public function setActive(int $userId, bool $active): void

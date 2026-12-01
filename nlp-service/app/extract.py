@@ -1,12 +1,17 @@
 """
-IDDMask NLP Service v1.1.0
+IDDMask NLP Service v1.6.0
 Extração de texto por página. OCR (Tesseract) para PDFs digitalizados e imagens.
+Formatos antigos/abertos (.doc, .xls, .ppt, .odt, .ods, .odp, .rtf) são convertidos pelo LibreOffice.
 Remove cabeçalhos/rodapés repetidos (poupa tokens).
 """
 from __future__ import annotations
 
 import os
 import re
+import secrets
+import shutil
+import subprocess
+import tempfile
 import unicodedata
 from collections import Counter
 
@@ -19,13 +24,59 @@ SUPPORTED = {
     ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     ".txt": "text/plain", ".md": "text/markdown", ".csv": "text/csv",
     ".html": "text/html", ".htm": "text/html",
+    ".doc": "application/msword", ".rtf": "application/rtf",
+    ".odt": "application/vnd.oasis.opendocument.text",
+    ".xls": "application/vnd.ms-excel", ".ods": "application/vnd.oasis.opendocument.spreadsheet",
+    ".ppt": "application/vnd.ms-powerpoint", ".odp": "application/vnd.oasis.opendocument.presentation",
     ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
     ".tif": "image/tiff", ".tiff": "image/tiff", ".webp": "image/webp", ".bmp": "image/bmp",
 }
 
 
+# formato antigo -> formato que já sabemos ler
+CONVERT = {
+    ".doc": "docx", ".odt": "docx", ".rtf": "docx",
+    ".xls": "xlsx", ".ods": "xlsx",
+    ".ppt": "pptx", ".odp": "pptx",
+}
+
+
 class ExtractError(Exception):
     pass
+
+
+def soffice_path() -> str | None:
+    return shutil.which(config.SOFFICE) if config.SOFFICE else None
+
+
+def convert_legacy(path: str, ext: str) -> str:
+    """Converte com o LibreOffice (sem interface) e devolve o caminho do ficheiro novo.
+
+    Cada conversão usa um perfil próprio numa pasta temporária: permite várias em paralelo
+    e não precisa de HOME com escrita. O chamador apaga a pasta (dirname do resultado).
+    """
+    exe = soffice_path()
+    if not exe:
+        raise ExtractError(f"Formato {ext} requer o LibreOffice, que não está instalado no servidor.")
+    target = CONVERT[ext]
+    work = tempfile.mkdtemp(prefix="iddmask_lo_")
+    src = os.path.join(work, "entrada" + ext)
+    shutil.copyfile(path, src)
+    profile = os.path.join(work, "perfil_" + secrets.token_hex(4))
+    cmd = [exe, f"-env:UserInstallation=file://{profile}", "--headless", "--norestore", "--nolockcheck",
+           "--convert-to", target, "--outdir", work, src]
+    env = dict(os.environ, HOME=work, TMPDIR=work)
+    try:
+        r = subprocess.run(cmd, cwd=work, env=env, capture_output=True, timeout=config.CONVERT_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        shutil.rmtree(work, ignore_errors=True)
+        raise ExtractError(f"A conversão de {ext} excedeu {config.CONVERT_TIMEOUT} s.")
+    out = os.path.join(work, "entrada." + target)
+    if r.returncode != 0 or not os.path.isfile(out) or os.path.getsize(out) == 0:
+        shutil.rmtree(work, ignore_errors=True)
+        msg = (r.stderr or r.stdout or b"").decode("utf-8", "replace").strip().splitlines()
+        raise ExtractError(f"Não foi possível converter o ficheiro {ext}" + (f": {msg[-1][:200]}" if msg else "."))
+    return out
 
 
 # --------------------------------------------------------------------------- #
@@ -251,6 +302,15 @@ def extract(path: str, filename: str, ocr_mode: str = "auto", strip_repeated: bo
     ext = detect_ext(filename, head)
     if ext not in SUPPORTED:
         raise ExtractError(f"Formato não suportado: '{ext or '?'}'. Suportados: {', '.join(sorted(SUPPORTED))}")
+
+    if ext in CONVERT:
+        conv = convert_legacy(path, ext)
+        try:
+            inner = extract(conv, "x." + CONVERT[ext], ocr_mode, strip_repeated)
+        finally:
+            shutil.rmtree(os.path.dirname(conv), ignore_errors=True)
+        inner.update({"mime": SUPPORTED[ext], "ext": ext, "converted_from": ext})
+        return inner
 
     if ext == ".pdf":
         pages = _pdf(path, ocr_mode)

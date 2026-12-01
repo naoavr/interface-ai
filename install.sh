@@ -21,7 +21,7 @@
 # =====================================================================
 set -euo pipefail
 
-IDD_VERSION="1.5.0"
+IDD_VERSION="1.6.0"
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 APP_USER="iddmask"
@@ -114,6 +114,17 @@ apt-get install -y -qq --no-install-recommends \
   tesseract-ocr tesseract-ocr-por tesseract-ocr-eng \
   php-cli php-fpm php-mysql php-curl php-mbstring php-intl nginx git openssh-client >/dev/null
 c_ok "Pacotes do sistema"
+
+# LibreOffice sem interface: converte .doc/.xls/.ppt/.odt/.ods/.odp/.rtf antes da extração
+c_info "A instalar o LibreOffice (sem interface) para formatos antigos..."
+if apt-get install -y -qq --no-install-recommends \
+     libreoffice-writer-nogui libreoffice-calc-nogui libreoffice-impress-nogui >/dev/null 2>&1 \
+   || apt-get install -y -qq --no-install-recommends \
+     libreoffice-writer libreoffice-calc libreoffice-impress >/dev/null 2>&1; then
+  c_ok "LibreOffice"
+else
+  c_warn "LibreOffice não instalado: os formatos antigos (.doc, .xls, .ppt, .odt, .ods, .odp, .rtf) ficam indisponíveis."
+fi
 
 PYV=$(python3 -c 'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")')
 PHPV=$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;')
@@ -358,12 +369,37 @@ dir = ${STORAGE_DIR}
 [app]
 max_upload_mb = 100
 search_top_k = 8
+
+[web]
+; endereço público (o do túnel Cloudflare): usado nas ligações dos emails
+base_url =
+
+[mail]
+; SMTP para a recuperação da palavra-passe por email (vazio = desligado)
+host =
+port = 587
+encryption = starttls
+user =
+pass = ""
+from =
+from_name = IDDMask
 INI
   umask 022
   c_ok "Configuração criada em ${APP_INI} (chave-mestra gerada)"
   NEW_MASTER=1
 else
   c_ok "Configuração existente mantida (${APP_INI})"
+fi
+# v1.6.0: secções novas em configurações antigas (só acrescenta o que falta)
+if ! grep -q '^\[mail\]' "$APP_INI"; then
+  { echo; echo "[mail]"
+    echo "; SMTP para a recuperação da palavra-passe por email (vazio = desligado)"
+    echo "host ="; echo "port = 587"; echo "encryption = starttls"; echo "user ="; echo 'pass = ""'
+    echo "from ="; echo "from_name = IDDMask"; } >> "$APP_INI"
+  c_ok "Secção [mail] acrescentada a ${APP_INI} (por configurar)"
+fi
+if ! grep -q '^\[web\]' "$APP_INI"; then
+  { echo; echo "[web]"; echo "; endereço público (o do túnel Cloudflare): usado nas ligações dos emails"; echo "base_url ="; } >> "$APP_INI"
 fi
 chown root:"$APP_USER" "$APP_INI"
 chmod 0640 "$APP_INI"
@@ -475,6 +511,7 @@ c_ok "Atualizações pelo GitHub configuradas (Administração > Atualizações)
 install -d -m 0750 -o root -g "$APP_USER" /var/lib/iddmask-backup
 install -d -m 0750 -o "$APP_USER" -g "$APP_USER" "${DATA_DIR}/backup-request"
 install -m 0750 -o root -g root "${SRC_DIR}/backup.sh" "${APP_ROOT}/backup.sh"
+install -m 0750 -o root -g root "${SRC_DIR}/rotate-key.sh" "${APP_ROOT}/rotate-key.sh"
 if [ ! -f "${CONF_DIR}/backup.conf" ]; then
   cat > "${CONF_DIR}/backup.conf" <<BKC
 # IDDMask — cópias de segurança (backup.sh)
@@ -507,6 +544,8 @@ if [ "$RUN_TESTS" -eq 1 ]; then
   HEALTH=$(curl -fs "${URL}/health")
   echo "$HEALTH" | grep -q '"por"' && c_ok "OCR em português" || { c_warn "Tesseract sem 'por'"; FAIL=1; }
   echo "$HEALTH" | grep -q '"model_present":true' && c_ok "Embeddings disponíveis" || { c_warn "Modelo de embeddings não encontrado"; FAIL=1; }
+  if echo "$HEALTH" | grep -q '"libreoffice":true'; then c_ok "LibreOffice (formatos antigos)"
+  else c_warn "LibreOffice não encontrado: .doc/.xls/.ppt/.odt/.ods/.odp/.rtf ficam indisponíveis"; fi
 
   DET=$(curl -fs -H "X-Service-Token: ${TOKEN}" -H 'Content-Type: application/json' \
         -d '{"text":"O cliente João Pereira, NIF 123456789, telemóvel 912 345 678."}' "${URL}/detect" || true)
@@ -561,6 +600,8 @@ cat <<EOF
   Logs web:         /var/log/nginx/iddmask.error.log, /var/log/iddmask/php-error.log
   Cópias:           Administração > Cópias de segurança · /etc/iddmask/backup.conf
                     restaurar: sudo ${APP_ROOT}/backup.sh restore <pasta>
+  Chave-mestra:     rodar: sudo ${APP_ROOT}/rotate-key.sh
+  Email (recuperar palavra-passe): [mail] e [web] base_url em ${APP_INI}
   Atualizações:     Administração > Atualizações (tags vX.Y.Z do GitHub)
                     ou: sudo ${APP_ROOT}/update.sh apply vX.Y.Z
 

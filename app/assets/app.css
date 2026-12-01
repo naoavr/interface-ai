@@ -251,3 +251,9 @@ mark.hl-off { background: transparent; border-bottom: 2px dotted #B8C0CB; }
 .codes { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin: 16px 0; }
 .codes span { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 10px; text-align: center; font-size: 15px; }
 .masked.center { text-align: center; }
+
+/* v1.6.0 — seleção de documentos para perguntar */
+.selbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 10px; }
+.tbl th.sel, .tbl td.sel { width: 36px; padding-right: 0; }
+.tbl td.sel input, .tbl th.sel input { width: 16px; height: 16px; margin: 0; vertical-align: middle; }
+

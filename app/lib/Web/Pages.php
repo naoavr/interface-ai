@@ -54,7 +54,68 @@ final class Pages
         if (Http::user($this->app)) {
             Http::redirect('/');
         }
-        Http::render($this->app, 'login', ['layout' => 'layout_bare', 'title' => 'Entrar']);
+        Http::render($this->app, 'login', ['layout' => 'layout_bare', 'title' => 'Entrar',
+            'canReset' => $this->resetAvailable()]);
+    }
+
+    // ------------------------------------------------------------------
+    // Recuperação da palavra-passe
+    // ------------------------------------------------------------------
+    private function resetAvailable(): bool
+    {
+        return $this->app->mailer()->configured() && Http::baseUrl($this->app) !== '';
+    }
+
+    public function forgotForm(): void
+    {
+        if (!$this->resetAvailable()) {
+            throw new NotFound('Página');
+        }
+        Http::render($this->app, 'forgot', ['layout' => 'layout_bare', 'title' => 'Recuperar a palavra-passe']);
+    }
+
+    public function forgotPost(): void
+    {
+        if (!$this->resetAvailable()) {
+            throw new NotFound('Página');
+        }
+        Http::checkCsrf();
+        $t0 = microtime(true);
+        $this->app->users()->requestPasswordReset(Http::str('email'), Http::baseUrl($this->app), Http::ipBin());
+        // a resposta demora o mesmo quer o email exista quer não
+        $wait = 1.5 - (microtime(true) - $t0);
+        if ($wait > 0) {
+            usleep((int) ($wait * 1e6));
+        }
+        Http::flash('ok', 'Se o email corresponder a uma conta ativa, vai receber uma ligação para definir a palavra-passe nova (válida durante 1 hora).');
+        Http::redirect('/login');
+    }
+
+    public function resetForm(): void
+    {
+        $token = Http::str('t');
+        $valid = $this->app->users()->resetTokenUser($token) !== null;
+        Http::render($this->app, 'reset', ['layout' => 'layout_bare', 'title' => 'Palavra-passe nova',
+            'token' => $token, 'valid' => $valid]);
+    }
+
+    public function resetPost(): void
+    {
+        Http::checkCsrf();
+        $token = Http::str('t');
+        try {
+            if (($_POST['new'] ?? '') !== ($_POST['confirm'] ?? '')) {
+                throw new UserError('As palavras-passe não coincidem.');
+            }
+            $this->app->users()->resetPassword($token, (string) $_POST['new']);
+        } catch (UserError $e) {
+            Http::flash('error', $e->getMessage());
+            Http::redirect('/reset?t=' . rawurlencode($token));
+        }
+        Http::logout();
+        session_start();
+        Http::flash('ok', 'Palavra-passe definida. Já pode entrar.');
+        Http::redirect('/login');
     }
 
     public function loginPost(): void
@@ -257,6 +318,18 @@ final class Pages
         }, "/p/{$pid}/settings");
     }
 
+    public function projectReprocess(int $pid): void
+    {
+        $ws = $this->ws();
+        $this->action(function () use ($ws, $pid) {
+            $r = $ws->reprocessProject($pid, Http::str('skip_review') === '1');
+            if (!$r['queued']) {
+                throw new UserError($r['busy'] ? 'Os documentos ainda estão a ser processados. Tente quando terminarem.' : 'O projeto não tem documentos.');
+            }
+            return "{$r['queued']} documento(s) na fila para reprocessar." . ($r['busy'] ? " {$r['busy']} ainda em processamento ficaram de fora." : '');
+        }, "/p/{$pid}");
+    }
+
     public function projectDelete(int $pid): void
     {
         $ws = $this->ws();
@@ -443,12 +516,35 @@ final class Pages
              FROM api_usage WHERE conversation_id = ? AND user_id = ? ORDER BY id DESC LIMIT 1', [$cid, $ws->userId]
         ) : null;
         $scope = $conv && $conv['scope'] ? json_decode((string) $conv['scope'], true) : null;
+        // documentos escolhidos na lista do projeto (nova conversa) ou do âmbito da conversa
+        $pick = $conv ? (array) ($scope['document_ids'] ?? []) : self::idList($_GET['docs'] ?? []);
+        $selDocs = $pick ? $this->app->db->all(
+            'SELECT id, original_name, status FROM documents WHERE project_id = ? AND id IN (' . \IDDMask\Db::in($pick) . ') ORDER BY original_name',
+            array_merge([$pid], $pick)
+        ) : [];
+        if (!$conv) {
+            $selDocs = array_values(array_filter($selDocs, static fn($d) => $d['status'] === 'ready'));
+        }
         Http::render($this->app, 'chat', [
+            'selDocs' => $selDocs,
             'title' => 'Conversa · ' . $project['name'], 'project' => $project, 'projects' => $ws->projects(),
             'conversations' => $conversations, 'conv' => $conv, 'messages' => $messages,
             'folders' => $ws->folders($pid), 'scope' => $scope, 'lastUsage' => $lastUsage,
             'readyDocs' => (int) $this->app->db->value("SELECT COUNT(*) FROM documents WHERE project_id = ? AND status = 'ready'", [$pid]),
         ]);
+    }
+
+    /** Lista de ids a partir de um array (docs[]=1&docs[]=2) ou de texto "1,2,3". Máximo 500. */
+    private static function idList(mixed $v): array
+    {
+        $parts = is_array($v) ? $v : explode(',', (string) $v);
+        $ids = [];
+        foreach ($parts as $p) {
+            if (is_scalar($p) && ctype_digit(trim((string) $p)) && (int) $p > 0) {
+                $ids[(int) $p] = (int) $p;
+            }
+        }
+        return array_slice(array_values($ids), 0, 500);
     }
 
     /**
@@ -490,6 +586,10 @@ final class Pages
             $f = Http::str('folder_id');
             if ($f !== '' && is_numeric($f)) {
                 $opt['folder_id'] = (int) $f;
+            }
+            $ids = self::idList($_POST['document_ids'] ?? []);
+            if ($ids) {
+                $opt['document_ids'] = $ids;   // o Chat confirma que cada um é deste utilizador
             }
         }
         try {
@@ -630,7 +730,8 @@ final class Pages
                 throw new UserError('As palavras-passe novas não coincidem.');
             }
             $this->app->users()->setPassword($ws->userId, (string) $_POST['new']);
-            return 'Palavra-passe alterada.';
+            Http::login($ws->userId);   // esta sessão continua; as outras terminam
+            return 'Palavra-passe alterada. As outras sessões abertas foram terminadas.';
         }, '/account');
     }
 
@@ -814,7 +915,10 @@ final class Pages
                     return 'Autorização da chave da plataforma alterada.';
                 case 'password':
                     $users->setPassword($uid, (string) ($_POST['password'] ?? ''));
-                    return 'Palavra-passe redefinida.';
+                    if ($uid === $me['id']) {
+                        Http::login($uid);
+                    }
+                    return 'Palavra-passe redefinida. As sessões abertas dessa conta foram terminadas.';
                 case 'totp':
                     $users->disableTotp($uid, $me['id']);
                     return 'Verificação em dois passos desligada para esta conta. O utilizador pode voltar a ativá-la.';

@@ -1,5 +1,5 @@
 <?php
-/** IDDMask v1.3.0 — conversa com a IA sobre os documentos do projeto */
+/** IDDMask v1.6.0 — conversa com a IA sobre os documentos do projeto */
 defined('IDDMASK') || exit;
 use IDDMask\Web\View as V;
 $pid = (int) $project['id'];
@@ -10,6 +10,11 @@ if ($scope && ($scope['folder_id'] ?? null) !== null) {
     $fid = (int) $scope['folder_id'];
     $scopeLabel = $fid === 0 ? 'Raiz do projeto' : 'Pasta ' . ($folderNames[$fid] ?? '?') . (($scope['recursive'] ?? true) ? ' (e subpastas)' : '');
 }
+if ($scope && !empty($scope['document_ids'])) {
+    $n = count($scope['document_ids']);
+    $scopeLabel = $n === 1 && $selDocs ? $selDocs[0]['original_name'] : $n . ' documentos escolhidos';
+}
+$selNames = implode(', ', array_column($selDocs, 'original_name'));
 $lastUser = null;
 $lastAsst = null;
 foreach ($messages as $m) {
@@ -34,7 +39,7 @@ $modeLabel = ['full' => 'documentos inteiros (em cache)', 'search' => 'excertos 
       <h1 class="h18"><?= $conv ? V::e(mb_strimwidth($conversations[array_search($cid, array_map('intval', array_column($conversations, 'id')), true)]['title_real'] ?? 'Conversa', 0, 90, '…')) : 'Nova conversa' ?></h1>
       <div class="actions small">
         <?php if ($conv): ?>
-          <span class="pill grey">Âmbito: <?= V::e($scopeLabel) ?></span>
+          <span class="pill grey" title="<?= V::e($selNames) ?>">Âmbito: <?= V::e($scopeLabel) ?></span>
           <form class="inline js-confirm" data-confirm="Apagar esta conversa?" method="post" action="/c/<?= $cid ?>/delete">
             <input type="hidden" name="_csrf" value="<?= V::e($csrf) ?>"><button class="btn sm danger" type="submit">Apagar</button>
           </form>
@@ -45,7 +50,9 @@ $modeLabel = ['full' => 'documentos inteiros (em cache)', 'search' => 'excertos 
     <div class="msgs js-msgs">
       <?php if (!$messages): ?>
         <div class="empty">
-          <?php if ($readyDocs): ?>
+          <?php if ($selDocs): ?>
+            Faça uma pergunta sobre <?= count($selDocs) === 1 ? 'o documento' : 'os ' . V::num(count($selDocs)) . ' documentos' ?> escolhido(s): <b><?= V::e($selNames) ?></b>. Os dados pessoais são substituídos por marcadores antes do envio.
+          <?php elseif ($readyDocs): ?>
             Faça uma pergunta sobre os <?= V::num($readyDocs) ?> documento(s) prontos deste projeto. Os dados pessoais são substituídos por marcadores antes do envio.
           <?php else: ?>
             Ainda não há documentos prontos neste projeto. <a href="/p/<?= $pid ?>">Envie e reveja documentos</a> primeiro.
@@ -78,7 +85,10 @@ $modeLabel = ['full' => 'documentos inteiros (em cache)', 'search' => 'excertos 
         <input type="hidden" name="conversation_id" value="<?= $cid ?>">
         <label class="sr" for="q">Pergunta</label>
         <textarea id="q" name="question" rows="2" required placeholder="Pergunte algo sobre os documentos…"></textarea>
-        <?php if (!$conv): ?>
+        <?php if (!$conv && $selDocs): ?>
+          <?php foreach ($selDocs as $sd): ?><input type="hidden" name="document_ids[]" value="<?= (int) $sd['id'] ?>"><?php endforeach; ?>
+          <a class="btn sm" href="/p/<?= $pid ?>/chat" title="<?= V::e($selNames) ?>"><?= V::num(count($selDocs)) ?> doc. · limpar</a>
+        <?php elseif (!$conv): ?>
           <select name="folder_id" aria-label="Âmbito da pergunta">
             <option value="">Projeto todo</option>
             <option value="0">Raiz do projeto</option>

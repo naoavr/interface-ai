@@ -351,6 +351,33 @@ final class Workspace
         $this->app->jobs()->enqueue('process_document', $this->userId, (int) $d['project_id'], $documentId);
     }
 
+    /**
+     * Reprocessa todos os documentos do projeto (depois de mudar tipos, regras ou a pontuação mínima).
+     * Os marcadores mantêm-se: o mesmo valor dá sempre o mesmo [TIPO_N] no projeto.
+     * $skipReview: indexa logo, mesmo que o projeto peça revisão.
+     * @return array{queued:int, busy:int}
+     */
+    public function reprocessProject(int $projectId, bool $skipReview = false): array
+    {
+        $this->project($projectId);
+        $busy = ['pending', 'extracting', 'detecting', 'masking', 'embedding'];
+        $queued = 0;
+        $skipped = 0;
+        foreach ($this->db->all('SELECT id, status FROM documents WHERE project_id = ?', [$projectId]) as $d) {
+            if (in_array($d['status'], $busy, true)) {
+                $skipped++;
+                continue;
+            }
+            $id = (int) $d['id'];
+            $this->db->run("UPDATE documents SET status = 'pending', error_msg = NULL WHERE id = ?", [$id]);
+            $this->db->run('DELETE FROM document_staging WHERE document_id = ?', [$id]);
+            $this->app->jobs()->enqueue('process_document', $this->userId, $projectId, $id, $skipReview ? ['skip_review' => true] : null);
+            $queued++;
+        }
+        $this->app->audit($this->userId, $projectId, 'project_reprocess', ['documents' => $queued, 'skip_review' => $skipReview]);
+        return ['queued' => $queued, 'busy' => $skipped];
+    }
+
     /** Desencripta o original para um ficheiro temporário (descarga pelo dono). */
     public function decryptOriginal(int $documentId): string
     {

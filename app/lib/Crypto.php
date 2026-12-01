@@ -1,6 +1,6 @@
 <?php
 /**
- * IDDMask v1.2.0 — cifra (libsodium)
+ * IDDMask v1.6.0 — cifra (libsodium)
  *
  * Hierarquia de chaves:
  *   chave-mestra (app.ini, fora da BD; versões master_key_1, master_key_2…)
@@ -12,6 +12,10 @@
  *
  * O AD (dados associados) liga cada blob à sua linha: copiar um valor cifrado
  * para outra conta ou outro projeto faz a decifra falhar.
+ *
+ * Rotação (KeyRotation / rotate-key.sh): acrescenta-se master_key_N e recifram-se
+ * só os blobs acima (chaves de projeto, chaves API, segredos 2FA e regras). Os dados
+ * dos projetos não mudam, porque estão cifrados com as chaves de projeto.
  */
 declare(strict_types=1);
 
@@ -50,6 +54,31 @@ final class Crypto
     public function currentVersion(): int
     {
         return $this->currentVersion;
+    }
+
+    /** @return int[] versões configuradas, por ordem */
+    public function versions(): array
+    {
+        $v = array_keys($this->masterKeys);
+        sort($v);
+        return $v;
+    }
+
+    /** Cópia que cifra com outra versão da chave-mestra (lê todas). */
+    public function withCurrentVersion(int $version): Crypto
+    {
+        if (!isset($this->masterKeys[$version])) {
+            throw new \RuntimeException("master_key_{$version} não configurada.");
+        }
+        $c = clone $this;
+        $c->currentVersion = $version;
+        return $c;
+    }
+
+    /** Versão da chave-mestra de um blob criado por wrap(). */
+    public static function blobVersion(string $blob): int
+    {
+        return ord($blob[0] ?? "\0");
     }
 
     // ------------------------------------------------------------------
@@ -122,9 +151,9 @@ final class Crypto
     // ------------------------------------------------------------------
     // Regras do utilizador (termos sempre/nunca)
     // ------------------------------------------------------------------
-    private function userRuleKey(int $userId): string
+    private function userRuleKey(int $userId, ?int $version = null): string
     {
-        return sodium_crypto_kdf_derive_from_key(32, $userId, 'IDDMrule', $this->masterKeys[$this->currentVersion]);
+        return sodium_crypto_kdf_derive_from_key(32, $userId, 'IDDMrule', $this->masterKeys[$version ?? $this->currentVersion]);
     }
 
     public function sealRuleTerm(string $term, int $userId): string
@@ -134,7 +163,15 @@ final class Crypto
 
     public function openRuleTerm(string $blob, int $userId): string
     {
-        return self::open($this->userRuleKey($userId), $blob, "rule|{$userId}");
+        // os termos não guardam a versão: tenta a atual e depois as outras (ex.: rotação interrompida)
+        $order = array_unique(array_merge([$this->currentVersion], array_reverse($this->versions())));
+        foreach ($order as $v) {
+            try {
+                return self::open($this->userRuleKey($userId, $v), $blob, "rule|{$userId}");
+            } catch (\RuntimeException) {
+            }
+        }
+        throw new \RuntimeException('Falha ao decifrar a regra (chave errada ou dados adulterados).');
     }
 
     public function ruleHash(string $term, int $userId): string
