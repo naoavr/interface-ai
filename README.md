@@ -184,15 +184,17 @@ Limites da Cloudflare a ter em conta:
 
 A partir daqui, as atualizações chegam pela interface. O clone usado nas atualizações fica em `/opt/iddmask/src`; a pasta onde correu o primeiro `install.sh` deixa de ser necessária.
 
-### Publicar uma versão nova (no seu computador)
+### Publicar uma versão nova
 
-```bash
-# alterar a versão em install.sh (IDD_VERSION) e em app/lib/bootstrap.php, fazer commit e depois:
-git tag -a v1.5.0 -m "v1.5.0 — o que mudou (aparece na Administração)"
-git push origin main v1.5.0
-```
+As releases são publicadas por uma ação do GitHub (`.github/workflows/release.yml`). Para lançar uma versão:
 
-Só as tags `vX.Y.Z` contam: commits no `main` sem tag não são instalados.
+1. Mude a versão em `install.sh` (`IDD_VERSION`) e em `app/lib/bootstrap.php` (`IDDMASK_VERSION`). As duas têm de coincidir.
+2. Acrescente ao README uma secção `## Alterações na vX.Y.Z`. É daí que saem as notas mostradas na Administração.
+3. Faça push para o `main`.
+
+A ação verifica o código (sintaxe PHP, shellcheck, Python e o teste do atualizador), cria a tag `vX.Y.Z` e publica a release com o ZIP `iddmask-vX.Y.Z.zip`. Se a tag já existir, não faz nada. Também se pode correr à mão em **Actions › Release › Run workflow**.
+
+Só as versões com tag contam: commits no `main` sem mudança de versão não são instalados.
 
 ### Comandos no servidor
 

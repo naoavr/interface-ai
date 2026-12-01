@@ -1,0 +1,91 @@
+# IDDMask — publica a release vX.Y.Z quando a versão muda no main
+#
+# A versão vem de IDD_VERSION em install.sh (tem de coincidir com
+# IDDMASK_VERSION em app/lib/bootstrap.php). Se a tag ainda não existir:
+#   1. verifica o código (PHP, bash, Python)
+#   2. cria a tag anotada vX.Y.Z com as notas da secção "## Alterações na vX.Y.Z" do README
+#   3. publica a release com o ZIP iddmask-vX.Y.Z.zip
+# As plataformas instaladas veem a versão nova em Administração › Atualizações.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - install.sh
+      - app/lib/bootstrap.php
+      - .github/workflows/release.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Ler a versão
+        id: v
+        run: |
+          V=$(grep -oP '^IDD_VERSION="\K[0-9]+\.[0-9]+\.[0-9]+' install.sh)
+          B=$(grep -oP "^const IDDMASK_VERSION = '\K[0-9]+\.[0-9]+\.[0-9]+" app/lib/bootstrap.php)
+          echo "install.sh: $V | bootstrap.php: $B"
+          [ -n "$V" ] || { echo "::error::IDD_VERSION não encontrada em install.sh"; exit 1; }
+          [ "$V" = "$B" ] || { echo "::error::Versões diferentes: install.sh=$V bootstrap.php=$B"; exit 1; }
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "tag=v$V" >> "$GITHUB_OUTPUT"
+          if git rev-parse -q --verify "refs/tags/v$V" >/dev/null; then
+            echo "exists=1" >> "$GITHUB_OUTPUT"
+            echo "A tag v$V já existe — nada a fazer."
+          else
+            echo "exists=0" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Verificar o código
+        if: steps.v.outputs.exists == '0'
+        run: |
+          set -e
+          php -v | head -1
+          find app -name '*.php' -print0 | xargs -0 -n1 php -l > /dev/null
+          bash -n install.sh update.sh tests/e2e/run.sh tests/update/run.sh
+          shellcheck -S warning install.sh update.sh tests/e2e/run.sh tests/update/run.sh
+          python3 -m py_compile nlp-service/app/*.py tests/e2e/fakes.py
+          tests/update/run.sh
+
+      - name: Notas da versão (README)
+        if: steps.v.outputs.exists == '0'
+        run: |
+          V="${{ steps.v.outputs.version }}"
+          awk -v h="## Alterações na v$V" '
+            $0 == h { on = 1; next }
+            on && /^## / { exit }
+            on { print }
+          ' README.md | sed -e '/./,$!d' > notes.md
+          if [ ! -s notes.md ]; then
+            git log -1 --format=%B > notes.md
+          fi
+          { echo "v$V"; echo; cat notes.md; } > tag-message.md
+          cat tag-message.md
+
+      - name: Criar a tag e a release
+        if: steps.v.outputs.exists == '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          TAG="${{ steps.v.outputs.tag }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -F tag-message.md "$GITHUB_SHA"
+          git push origin "refs/tags/$TAG"
+          git archive --format=zip --prefix="iddmask-$TAG/" -o "iddmask-$TAG.zip" "$TAG"
+          gh release create "$TAG" "iddmask-$TAG.zip" --verify-tag --title "IDDMask $TAG" --notes-file notes.md
