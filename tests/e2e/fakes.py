@@ -1,56 +1,134 @@
-"""IDDMask v1.2.0 — servidores falsos para testes: Ollama (11434) e API Anthropic (9911)."""
-import hashlib, json, math, re, sys, threading
+"""IDDMask v1.5.0 — servidores falsos para testes: Ollama (11434) e API Anthropic (9911).
+
+Anthropic falsa:
+  GET  /v1/models                       200 se a chave começar por sk-ant-valid, senão 401
+  POST /v1/messages                     responde com os marcadores que recebeu; simula prompt cache
+  POST /v1/messages/batches             guarda o lote; GET devolve-o já terminado
+  GET  /v1/messages/batches/<id>/results  JSONL com metadados extraídos (o 1.º pedido falha de propósito)
+Todos os pedidos ficam registados (uma linha JSON por pedido) no ficheiro indicado.
+"""
+import hashlib, json, math, re, sys, threading, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 LOG = sys.argv[1]
+TOKEN_RE = re.compile(r"\[[A-Z]+(?:_[A-Z]+)*_\d+\]")
+
 
 def vec(text):
-    v = [0.0]*1024
+    v = [0.0] * 1024
     for w in re.findall(r"\w+|\[[A-Z_]+_\d+\]", text.lower()):
         h = int(hashlib.md5(w.encode()).hexdigest(), 16)
         v[h % 1024] += 1.0
-    n = math.sqrt(sum(x*x for x in v)) or 1.0
-    return [x/n for x in v]
+    n = math.sqrt(sum(x * x for x in v)) or 1.0
+    return [x / n for x in v]
 
-class Ollama(BaseHTTPRequestHandler):
-    def log_message(self,*a): pass
-    def _j(self, code, obj):
-        b=json.dumps(obj).encode(); self.send_response(code); self.send_header("Content-Type","application/json"); self.send_header("Content-Length",str(len(b))); self.end_headers(); self.wfile.write(b)
-    def do_GET(self):
-        self._j(200, {"models":[{"name":"bge-m3:latest"}]})
-    def do_POST(self):
-        body=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        self._j(200, {"embeddings":[vec(t) for t in body["input"]]})
 
-seen=set()
-class Anthropic(BaseHTTPRequestHandler):
-    def log_message(self,*a): pass
-    def _j(self, code, obj):
-        b=json.dumps(obj).encode(); self.send_response(code); self.send_header("Content-Type","application/json"); self.send_header("Content-Length",str(len(b))); self.end_headers(); self.wfile.write(b)
+class Base(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def _j(self, code, obj, ctype="application/json"):
+        b = obj if isinstance(obj, bytes) else json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+
+
+class Ollama(Base):
     def do_GET(self):
-        k=self.headers.get("x-api-key","")
-        self._j(200 if k.startswith("sk-ant-valid") else 401, {"data":[]} if k.startswith("sk-ant-valid") else {"error":{"message":"invalid x-api-key"}})
+        self._j(200, {"models": [{"name": "bge-m3:latest"}]})
+
     def do_POST(self):
-        k=self.headers.get("x-api-key","")
-        raw=self.rfile.read(int(self.headers["Content-Length"]))
-        with open(LOG,"ab") as f: f.write(json.dumps({"key":k,"body":json.loads(raw)}).encode()+b"\n")
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self._j(200, {"embeddings": [vec(t) for t in body["input"]]})
+
+
+seen = set()
+batches = {}
+
+
+def text_of(params):
+    return json.dumps(params, ensure_ascii=False)
+
+
+def metadata_answer(doc_text):
+    toks = sorted(set(TOKEN_RE.findall(doc_text)))
+    pessoas = [t for t in toks if t.startswith("[PESSOA_")]
+    return json.dumps({
+        "tipo": "contrato" if "CONTRATO" in doc_text.upper() else "fatura",
+        "resumo": "Documento de teste com " + (", ".join(pessoas) or "sem partes") + ".",
+        "partes": pessoas,
+        "datas": [{"descricao": "assinatura", "data": "2026-03-15"}],
+        "prazos": [{"descricao": "pagamento", "data": "2027-01-31"}],
+        "valores": [{"descricao": "preço", "valor": 1230.0, "moeda": "EUR"}],
+    }, ensure_ascii=False)
+
+
+class Anthropic(Base):
+    def _key(self):
+        return self.headers.get("x-api-key", "")
+
+    def do_GET(self):
+        k = self._key()
+        if self.path.startswith("/v1/models"):
+            ok = k.startswith("sk-ant-valid")
+            return self._j(200 if ok else 401, {"data": []} if ok else {"error": {"message": "invalid x-api-key"}})
+        m = re.match(r"^/v1/messages/batches/([\w-]+)(/results)?$", self.path)
+        if m and m.group(1) in batches:
+            b = batches[m.group(1)]
+            if not m.group(2):
+                return self._j(200, {"id": b["id"], "type": "message_batch", "processing_status": "ended",
+                                     "results_url": f"http://127.0.0.1:9911/v1/messages/batches/{b['id']}/results"})
+            lines = []
+            for i, r in enumerate(b["requests"]):
+                if i == 0 and len(b["requests"]) > 1:
+                    lines.append({"custom_id": r["custom_id"], "result": {"type": "errored", "error": {"type": "error", "error": {"type": "api_error", "message": "falha simulada"}}}})
+                    continue
+                doc = r["params"]["messages"][0]["content"][0]["text"]
+                lines.append({"custom_id": r["custom_id"], "result": {"type": "succeeded", "message": {
+                    "id": "msg_b", "type": "message", "role": "assistant", "model": r["params"]["model"],
+                    "content": [{"type": "text", "text": "```json\n" + metadata_answer(doc) + "\n```"}],
+                    "usage": {"input_tokens": 1000, "output_tokens": 100, "cache_read_input_tokens": 50, "cache_creation_input_tokens": 0}}}})
+            return self._j(200, "\n".join(json.dumps(x, ensure_ascii=False) for x in lines).encode(), "application/x-jsonl")
+        self._j(404, {"error": {"message": "not found"}})
+
+    def do_POST(self):
+        k = self._key()
+        raw = self.rfile.read(int(self.headers.get("Content-Length", 0) or 0))
+        body = json.loads(raw) if raw else {}
+        with open(LOG, "ab") as f:
+            f.write(json.dumps({"key": k, "path": self.path, "body": body}).encode() + b"\n")
         if not k.startswith("sk-ant-"):
-            return self._j(401, {"error":{"message":"invalid x-api-key"}})
-        body=json.loads(raw)
-        sys_txt="".join(b["text"] for b in body["system"])
-        toks=sorted(set(re.findall(r"\[[A-Z_]+_\d+\]", raw.decode())))
-        docs=sorted(set(re.findall(r"DOC_\d+", raw.decode())))
-        ans="Resposta de teste. Marcadores vistos: " + ", ".join(toks[:6]) + (f" (fonte {docs[0]}, p. 1)" if docs else "")
-        n=len(sys_txt)//4
-        key=hashlib.sha256((k+sys_txt).encode()).hexdigest()
-        hit = key in seen; seen.add(key)
-        usage={"input_tokens":20,"output_tokens":30,
-               "cache_read_input_tokens": n if hit else 0,
-               "cache_creation_input_tokens": 0 if hit else n}
-        self._j(200, {"id":"msg_test","type":"message","role":"assistant","model":body["model"],
-                      "content":[{"type":"text","text":ans}],"stop_reason":"end_turn","usage":usage})
+            return self._j(401, {"error": {"message": "invalid x-api-key"}})
+        if self.path == "/v1/messages/batches":
+            bid = "msgbatch_" + uuid.uuid4().hex[:12]
+            batches[bid] = {"id": bid, "requests": body["requests"]}
+            return self._j(200, {"id": bid, "type": "message_batch", "processing_status": "in_progress"})
+        if re.match(r"^/v1/messages/batches/[\w-]+/cancel$", self.path):
+            return self._j(200, {"processing_status": "canceling"})
+        rawt = raw.decode()
+        if "LENTO" in rawt:
+            __import__("time").sleep(25)
+        sys_txt = "".join(b["text"] for b in body["system"])
+        if sys_txt.startswith("Resume a conversa"):
+            ans = "Resumo de teste: falou-se de " + ", ".join(sorted(set(TOKEN_RE.findall(rawt)))[:4]) + "."
+        else:
+            toks = sorted(set(TOKEN_RE.findall(rawt)))
+            docs = sorted(set(re.findall(r"DOC_\d+", rawt)))
+            ans = "Resposta de teste. Marcadores vistos: " + ", ".join(toks[:6]) + (f" (fonte {docs[0]}, p. 1)" if docs else "")
+        n = len(sys_txt) // 4
+        key = hashlib.sha256((k + body.get("model", "") + sys_txt).encode()).hexdigest()
+        hit = key in seen
+        seen.add(key)
+        usage = {"input_tokens": 20, "output_tokens": 30,
+                 "cache_read_input_tokens": n if hit else 0, "cache_creation_input_tokens": 0 if hit else n}
+        self._j(200, {"id": "msg_test", "type": "message", "role": "assistant", "model": body["model"],
+                      "content": [{"type": "text", "text": ans}], "stop_reason": "end_turn", "usage": usage})
 
-for port,h in ((11434,Ollama),(9911,Anthropic)):
-    threading.Thread(target=ThreadingHTTPServer(("127.0.0.1",port),h).serve_forever,daemon=True).start()
+
+for port, h in ((11434, Ollama), (9911, Anthropic)):
+    threading.Thread(target=ThreadingHTTPServer(("127.0.0.1", port), h).serve_forever, daemon=True).start()
 print("fakes ok", flush=True)
 threading.Event().wait()

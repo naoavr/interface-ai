@@ -1,5 +1,5 @@
 <?php
-/** IDDMask v1.3.0 — definições do projeto */
+/** IDDMask v1.5.0 — definições do projeto */
 defined('IDDMASK') || exit;
 use IDDMask\Web\View as V;
 use IDDMask\Text;
@@ -36,10 +36,15 @@ $active = $types ?: $defaultTypes;
       <div class="card-h"><h2>IA e custos</h2></div>
       <div class="card-b">
         <div class="field">
-          <label for="default_model">Modelo</label>
+          <label for="default_model">Modelo das conversas</label>
           <input type="text" id="default_model" name="default_model" value="<?= V::e($project['default_model']) ?>" list="models">
-          <datalist id="models"><option value="claude-haiku-5-5"><option value="claude-sonnet-5-5"><option value="claude-opus-5-5"></datalist>
-          <span class="hint">Haiku: mais barato, para extrair e resumir. Sonnet: equilíbrio. Opus: análise complexa.</span>
+          <datalist id="models"><option value="auto"><option value="claude-haiku-5-5"><option value="claude-sonnet-5-5"><option value="claude-opus-5-5"></datalist>
+          <span class="hint">«auto»: escolhe por pergunta (Haiku para perguntas diretas, Sonnet no geral, Opus para análise exigente) e mantém o mesmo modelo até ao fim de cada conversa, para não perder a cache.</span>
+        </div>
+        <div class="field">
+          <label for="batch_model">Modelo da análise em massa</label>
+          <input type="text" id="batch_model" name="batch_model" value="<?= V::e($project['batch_model']) ?>" list="models">
+          <span class="hint">Extrair metadados é uma tarefa simples: o Haiku chega e é o mais barato.</span>
         </div>
         <div class="field">
           <label for="cache_ttl">Duração da cache da Anthropic</label>

@@ -13,7 +13,7 @@ final class View
     public static function page(string $view, array $vars): void
     {
         $file = IDDMASK_ROOT . '/views/' . $view . '.php';
-        if (!preg_match('/^[a-z_]+$/', $view) || !is_file($file)) {
+        if (!preg_match('/^[a-z0-9_]+$/', $view) || !is_file($file)) {
             throw new \RuntimeException("Vista inexistente: {$view}");
         }
         $vars['view'] = $view;

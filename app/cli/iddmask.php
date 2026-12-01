@@ -1,6 +1,6 @@
 <?php
 /**
- * IDDMask v1.2.0 — linha de comandos
+ * IDDMask v1.5.0 — linha de comandos
  *
  *   php iddmask.php migrate                          cria/atualiza o esquema
  *   php iddmask.php worker [--once]                  processa a fila (systemd)
@@ -22,6 +22,8 @@
  *   php iddmask.php doc:review <email> <documento>
  *   php iddmask.php doc:confirm <email> <documento> [--exclude=1,2]
  *   php iddmask.php ask <email> <projeto> "pergunta" [--folder=<id>] [--conv=<id>]
+ *   php iddmask.php analysis <email> <projeto> [--folder=<id>] [--model=…] [--all]   análise em massa (Batch API)
+ *   php iddmask.php meta <email> <projeto> [--de=…] [--ate=…] [--vmin=N] [--q=texto]   metadados (0 tokens)
  *   php iddmask.php usage <email>
  */
 declare(strict_types=1);
@@ -122,8 +124,7 @@ function migrate(App $app): void
         foreach (sqlStatements((string) file_get_contents($sqlDir . '/schema.sql')) as $st) {
             $db->pdo()->exec($st);
         }
-        out('Esquema criado (versão ' . $db->value("SELECT v FROM settings WHERE k = 'schema_version'") . ').');
-        return;
+        out('Esquema base criado (versão ' . $db->value("SELECT v FROM settings WHERE k = 'schema_version'") . ').');
     }
     $current = (string) $db->value("SELECT v FROM settings WHERE k = 'schema_version'");
     $files = glob($sqlDir . '/migrations/*.sql') ?: [];
@@ -261,6 +262,7 @@ try {
             $id = $ws->createProject($pos[1], [
                 'review_required' => !isset($flags['no-review']),
                 'instructions' => is_string($flags['instructions'] ?? null) ? $flags['instructions'] : null,
+                'default_model' => is_string($flags['model'] ?? null) ? $flags['model'] : null,
             ]);
             out("Projeto criado (id {$id}).");
             break;
@@ -339,6 +341,27 @@ try {
                 $r['conversation_id'], $r['mode'], $r['from_local_cache'] ? 'CACHE LOCAL (0 tokens)' : 'chave ' . $r['key_source'],
                 $r['usage']['input_tokens'], $r['usage']['cache_read_input_tokens'], $r['usage']['cache_creation_input_tokens'],
                 $r['usage']['output_tokens']));
+            break;
+
+        case 'analysis':
+            need($pos, 2, 'analysis <email> <projeto> [--folder=<id>] [--model=…] [--all]');
+            $ws = $app->workspace(userId($app, $pos[0]));
+            $id = $ws->batch()->start((int) $pos[1], isset($flags['folder']) ? (int) $flags['folder'] : null, true,
+                is_string($flags['model'] ?? null) ? $flags['model'] : null, !isset($flags['all']));
+            out("Lote {$id} enviado.");
+            break;
+
+        case 'meta':
+            need($pos, 2, 'meta <email> <projeto> [--de=AAAA-MM-DD] [--ate=AAAA-MM-DD] [--vmin=N] [--q=texto]');
+            $rows = $app->workspace(userId($app, $pos[0]))->batch()->metadata((int) $pos[1], [
+                'data_de' => $flags['de'] ?? '', 'data_ate' => $flags['ate'] ?? '', 'valor_min' => $flags['vmin'] ?? null, 'texto' => $flags['q'] ?? '',
+            ]);
+            foreach ($rows as $r) {
+                out(sprintf('%-4d %-28s %-12s %s | partes: %s | prazos: %s | valores: %s', $r['id'], $r['name'], $r['tipo'], $r['resumo'],
+                    implode(', ', $r['partes']), implode(', ', array_map(static fn($x) => $x[0] . ' ' . $x[1], $r['prazos'])),
+                    implode(', ', array_map(static fn($x) => $x[0] . ' ' . $x[1], $r['valores']))));
+            }
+            out(count($rows) . ' documento(s).');
             break;
 
         case 'usage':

@@ -1,0 +1,11 @@
+# IDDMask v1.5.0 — cópia pedida na Administração
+[Unit]
+Description=IDDMask cópia de segurança (pedido da Administração)
+After=mariadb.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/iddmask/backup.sh process-request
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=6h

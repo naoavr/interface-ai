@@ -26,7 +26,7 @@ $initials = mb_strtoupper(mb_substr(preg_replace('/\s+/', '', (string) ($me['nam
       <a href="/rules" class="<?= $view === 'rules' ? 'on' : '' ?>">Regras</a>
       <a href="/account" class="<?= $view === 'account' ? 'on' : '' ?>">Conta e consumo</a>
       <?php if (($me['role'] ?? '') === 'admin'): ?>
-      <a href="/admin" class="<?= in_array($view, ['admin', 'updates'], true) ? 'on' : '' ?>">Administração</a>
+      <a href="/admin" class="<?= in_array($view, ['admin', 'updates', 'prices', 'backups'], true) ? 'on' : '' ?>">Administração</a>
       <?php endif; ?>
     </nav>
   </div>

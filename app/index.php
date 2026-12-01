@@ -1,6 +1,6 @@
 <?php
 /**
- * IDDMask v1.4.0 — ponto de entrada web (raiz do projeto)
+ * IDDMask v1.5.0 — ponto de entrada web (raiz do projeto)
  * O nginx encaminha para aqui tudo o que não é ficheiro de /assets.
  */
 declare(strict_types=1);
@@ -33,6 +33,12 @@ $routes = [
     ['GET',  '#^/login$#',                    fn() => $pages->loginForm()],
     ['POST', '#^/login$#',                    fn() => $pages->loginPost()],
     ['POST', '#^/logout$#',                   fn() => $pages->logout()],
+    ['GET',  '#^/login/2fa$#',                fn() => $pages->login2faForm()],
+    ['POST', '#^/login/2fa$#',                fn() => $pages->login2faPost()],
+    ['GET',  '#^/account/2fa$#',              fn() => $pages->account2fa()],
+    ['POST', '#^/account/2fa$#',              fn() => $pages->account2faEnable()],
+    ['POST', '#^/account/2fa/codes$#',        fn() => $pages->account2faCodes()],
+    ['POST', '#^/account/2fa/disable$#',      fn() => $pages->account2faDisable()],
     ['GET',  '#^/$#',                         fn() => $pages->home()],
     ['POST', '#^/projects$#',                 fn() => $pages->projectCreate()],
     ['GET',  '#^/p/(\d+)$#',                  fn($id) => $pages->project((int) $id)],
@@ -43,6 +49,9 @@ $routes = [
     ['POST', '#^/p/(\d+)/settings$#',         fn($id) => $pages->projectSettingsPost((int) $id)],
     ['POST', '#^/p/(\d+)/delete$#',           fn($id) => $pages->projectDelete((int) $id)],
     ['GET',  '#^/p/(\d+)/chat$#',             fn($id) => $pages->chat((int) $id)],
+    ['GET',  '#^/p/(\d+)/analysis$#',         fn($id) => $pages->analysis((int) $id)],
+    ['POST', '#^/p/(\d+)/analysis$#',         fn($id) => $pages->analysisStart((int) $id)],
+    ['POST', '#^/b/(\d+)/cancel$#',           fn($id) => $pages->batchCancel((int) $id)],
     ['POST', '#^/p/(\d+)/ask$#',              fn($id) => $pages->ask((int) $id)],
     ['POST', '#^/c/(\d+)/delete$#',           fn($id) => $pages->conversationDelete((int) $id)],
     ['GET',  '#^/d/(\d+)/review$#',           fn($id) => $pages->review((int) $id)],
@@ -58,10 +67,15 @@ $routes = [
     ['POST', '#^/rules/(\d+)/delete$#',       fn($id) => $pages->ruleDelete((int) $id)],
     ['GET',  '#^/admin$#',                    fn() => $pages->admin()],
     ['GET',  '#^/admin/updates$#',            fn() => $pages->updates()],
+    ['GET',  '#^/admin/prices$#',             fn() => $pages->prices()],
+    ['GET',  '#^/admin/backups$#',            fn() => $pages->backups()],
+    ['GET',  '#^/admin/backups/status$#',     fn() => $pages->backupsStatus()],
+    ['POST', '#^/admin/backups$#',            fn() => $pages->backupsRun()],
+    ['POST', '#^/admin/prices$#',             fn() => $pages->pricesSave()],
     ['GET',  '#^/admin/updates/status$#',     fn() => $pages->updatesStatus()],
     ['POST', '#^/admin/updates/(check|apply|auto)$#', fn($a) => $pages->updatesAction($a)],
     ['POST', '#^/admin/users$#',              fn() => $pages->adminUserCreate()],
-    ['POST', '#^/admin/users/(\d+)/(toggle|platform|password|delete)$#', fn($id, $a) => $pages->adminUserAction((int) $id, $a)],
+    ['POST', '#^/admin/users/(\d+)/(toggle|platform|password|delete|totp)$#', fn($id, $a) => $pages->adminUserAction((int) $id, $a)],
 ];
 
 try {

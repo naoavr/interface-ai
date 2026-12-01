@@ -27,7 +27,15 @@ final class Chat
     private App $app;
     private Db $db;
 
-    private const HISTORY_MESSAGES = 12;
+    /** mensagens recentes enviadas tal como estão */
+    private const HISTORY_KEEP = 12;
+    /** acima disto, as mais antigas são resumidas (em blocos, para a cache se manter estável) */
+    private const HISTORY_MAX = 20;
+
+    public const SUMMARY_PROMPT = <<<'TXT'
+Resume a conversa seguinte entre um utilizador e um assistente sobre documentos de um projeto. Os dados pessoais estão substituídos por marcadores como [PESSOA_1]: mantém-nos exatamente como aparecem.
+Inclui os factos apurados, as respostas dadas (com as fontes DOC_n quando existirem), decisões e perguntas que ficaram em aberto. Sê conciso (máximo 250 palavras), em português europeu, sem introdução.
+TXT;
 
     public const BASE_PROMPT = <<<'TXT'
 És um assistente que analisa os documentos de um projeto.
@@ -128,15 +136,33 @@ TXT;
             }
         }
 
-        // ---------------- histórico ----------------
-        $messages = [];
-        $history = array_reverse($this->db->all(
-            'SELECT role, content_masked FROM messages WHERE conversation_id = ? ORDER BY id DESC LIMIT ' . self::HISTORY_MESSAGES,
-            [$convId]
-        ));
-        if ($history && $history[0]['role'] === 'assistant') {
+        // ---------------- modelo ----------------
+        $model = $this->chooseModel((string) ($opt['model'] ?? $project['default_model']), $question, $convId);
+
+        // ---------------- histórico (com resumo das mensagens antigas) ----------------
+        $convRow = $this->db->one('SELECT summary_masked, summary_upto FROM conversations WHERE id = ?', [$convId]);
+        $upto = (int) ($convRow['summary_upto'] ?? 0);
+        $summary = (string) ($convRow['summary_masked'] ?? '');
+        $history = $this->db->all(
+            'SELECT id, role, content_masked FROM messages WHERE conversation_id = ? AND id > ? ORDER BY id', [$convId, $upto]
+        );
+        if (count($history) > self::HISTORY_MAX) {
+            $old = array_slice($history, 0, count($history) - self::HISTORY_KEEP);
+            $new = $this->summarize($projectId, $convId, $summary, $old);
+            if ($new !== null) {
+                $summary = $new;
+                $history = array_slice($history, -self::HISTORY_KEEP);
+            } else {
+                $history = array_slice($history, -self::HISTORY_KEEP); // sem resumo: fica só a janela recente
+            }
+        }
+        while ($history && $history[0]['role'] === 'assistant') {
             array_shift($history); // a API exige começar por "user"
         }
+        if ($summary !== '') {
+            $system[] = ['type' => 'text', 'text' => "Resumo da parte anterior desta conversa:\n" . $summary, 'cache_control' => $cc];
+        }
+        $messages = [];
         foreach ($history as $h) {
             $messages[] = ['role' => $h['role'], 'content' => [['type' => 'text', 'text' => $h['content_masked']]]];
         }
@@ -146,7 +172,6 @@ TXT;
         }
         $messages[] = ['role' => 'user', 'content' => [['type' => 'text', 'text' => $ragContext . $qMasked]]];
 
-        $model = (string) ($opt['model'] ?? $project['default_model']);
         $payload = [
             'model' => $model,
             'max_tokens' => (int) ($opt['max_tokens'] ?? $this->app->config->int('anthropic', 'max_tokens', 4096)),
@@ -225,6 +250,84 @@ TXT;
             'usage' => $usage,
             'cost_usd' => $cost,
         ];
+    }
+
+    /**
+     * Modelo a usar. "auto": numa conversa já iniciada mantém o modelo dela (a cache
+     * da Anthropic é por modelo); numa nova escolhe pela pergunta.
+     */
+    private function chooseModel(string $requested, string $question, int $convId): string
+    {
+        if ($requested !== 'auto') {
+            return $requested;
+        }
+        $prev = $this->db->value(
+            "SELECT model FROM messages WHERE conversation_id = ? AND role = 'assistant' AND model IS NOT NULL ORDER BY id DESC LIMIT 1",
+            [$convId]
+        );
+        if ($prev) {
+            return (string) $prev;
+        }
+        return $this->app->config->str('models', self::route($question), [
+            'fast' => 'claude-haiku-5-5', 'balanced' => 'claude-sonnet-5-5', 'strong' => 'claude-opus-5-5',
+        ][self::route($question)]);
+    }
+
+    /** fast | balanced | strong, a partir do texto da pergunta. */
+    public static function route(string $q): string
+    {
+        $t = mb_strtolower(trim($q));
+        $words = Text::words($t);
+        if (preg_match('/\b(analis|compar|avali|risco|parecer|fundament|argument|estrat[ée]g|implica[çc]|interpret|contradi|inconsist|redig|elabor|minuta|recurso|contesta)/u', $t)
+            || $words > 80) {
+            return 'strong';
+        }
+        if ($words <= 20 && preg_match('/^(qual|quais|quando|quanto|quantos|quantas|quem|onde|que |o que|existe|existem|há |tem |a que|em que|de que)/u', $t)) {
+            return 'fast';
+        }
+        return 'balanced';
+    }
+
+    /** Resume mensagens antigas com o modelo rápido; devolve o resumo novo ou null se falhar. */
+    private function summarize(int $projectId, int $convId, string $previous, array $old): ?string
+    {
+        $text = ($previous !== '' ? "Resumo anterior:\n{$previous}\n\n" : '') . "Mensagens a resumir:\n";
+        foreach ($old as $m) {
+            $text .= ($m['role'] === 'user' ? 'Utilizador: ' : 'Assistente: ') . $m['content_masked'] . "\n\n";
+        }
+        $model = $this->app->config->str('models', 'fast', 'claude-haiku-5-5');
+        try {
+            $key = $this->app->users()->resolveApiKey($this->ws->userId);
+            $res = $this->app->anthropic()->messages($key['key'], [
+                'model' => $model, 'max_tokens' => 800,
+                'system' => [['type' => 'text', 'text' => self::SUMMARY_PROMPT]],
+                'messages' => [['role' => 'user', 'content' => [['type' => 'text', 'text' => $text]]]],
+            ]);
+            sodium_memzero($key['key']);
+        } catch (\Throwable $e) {
+            error_log('IDDMask resumo: ' . $e->getMessage());
+            return null;
+        }
+        $summary = '';
+        foreach ($res['content'] ?? [] as $b) {
+            if (($b['type'] ?? '') === 'text') {
+                $summary .= $b['text'];
+            }
+        }
+        $summary = trim($summary);
+        if ($summary === '') {
+            return null;
+        }
+        $u = array_merge(['input_tokens' => 0, 'output_tokens' => 0, 'cache_creation_input_tokens' => 0, 'cache_read_input_tokens' => 0], $res['usage'] ?? []);
+        $lastId = (int) end($old)['id'];
+        $this->db->run('UPDATE conversations SET summary_masked = ?, summary_upto = ? WHERE id = ?', [$summary, $lastId, $convId]);
+        $this->db->run(
+            "INSERT INTO api_usage (project_id, user_id, conversation_id, kind, key_source, model, input_tokens, output_tokens, cost_usd)
+             VALUES (?, ?, ?, 'summary', ?, ?, ?, ?, ?)",
+            [$projectId, $this->ws->userId, $convId, $key['source'] ?? 'own', $model, (int) $u['input_tokens'], (int) $u['output_tokens'],
+             Pricing::cost($this->db, $model, $u)]
+        );
+        return $summary;
     }
 
     /** Documentos prontos dentro do âmbito (pasta/subpastas e/ou lista). */
@@ -315,24 +418,6 @@ TXT;
     /** Custo em USD com base em model_prices (se o modelo lá estiver). */
     private function cost(string $model, array $u, string $ttl): float
     {
-        $p = $this->db->one('SELECT * FROM model_prices WHERE model = ?', [$model]);
-        if (!$p) {
-            return 0.0;
-        }
-        $in = (float) $p['input_per_mtok'];
-        $out = (float) $p['output_per_mtok'];
-        $cc = $u['cache_creation'] ?? null;
-        if (is_array($cc) && (isset($cc['ephemeral_5m_input_tokens']) || isset($cc['ephemeral_1h_input_tokens']))) {
-            $write = (int) ($cc['ephemeral_5m_input_tokens'] ?? 0) * $in * (float) $p['cache_write_mult']
-                   + (int) ($cc['ephemeral_1h_input_tokens'] ?? 0) * $in * (float) $p['cache_write_1h_mult'];
-        } else {
-            $mult = $ttl === '1h' ? (float) $p['cache_write_1h_mult'] : (float) $p['cache_write_mult'];
-            $write = (int) $u['cache_creation_input_tokens'] * $in * $mult;
-        }
-        $total = (int) $u['input_tokens'] * $in
-               + $write
-               + (int) $u['cache_read_input_tokens'] * $in * (float) $p['cache_read_mult']
-               + (int) $u['output_tokens'] * $out;
-        return round($total / 1_000_000, 6);
+        return Pricing::cost($this->db, $model, $u, $ttl);
     }
 }

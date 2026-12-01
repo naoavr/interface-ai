@@ -55,6 +55,7 @@ $cachePct = $inputAll > 0 ? round(100 * (int) $u['cache_read'] / $inputAll) : 0;
       </div>
       <div class="actions">
         <a class="btn" href="/p/<?= $pid ?>/settings">Definições</a>
+        <a class="btn" href="/p/<?= $pid ?>/analysis<?= $folderId !== null ? '?f=' . (int) $folderId : '' ?>">Análise e metadados</a>
         <a class="btn primary" href="/p/<?= $pid ?>/chat">Perguntar ao projeto</a>
       </div>
     </div>

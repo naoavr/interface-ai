@@ -1,4 +1,4 @@
-/* IDDMask v1.4.0 — comportamento da interface (sem dependências) */
+/* IDDMask v1.5.0 — comportamento da interface (sem dependências) */
 (function () {
   'use strict';
   var csrf = document.body.getAttribute('data-csrf') || '';
@@ -187,6 +187,15 @@
     }
   }
 
+  // ---------------------------------------------------------------- código QR do 2FA (gerado localmente)
+  var qrBox = $('.js-qr');
+  if (qrBox && window.qrcode) {
+    var qr = window.qrcode(0, 'M');
+    qr.addData(qrBox.getAttribute('data-uri'));
+    qr.make();
+    qrBox.innerHTML = qr.createSvgTag({ cellSize: 5, margin: 3, scalable: true });
+  }
+
   // ---------------------------------------------------------------- atualizações
   var upd = $('.js-upd');
   if (upd && upd.getAttribute('data-busy') === '1') {
@@ -197,6 +206,18 @@
           var busyNow = j.pending || (j.status && (j.status.state === 'running' || j.status.state === 'rolling_back'));
           if (!busyNow) { window.location.reload(); }
         }).catch(function () { /* a plataforma pode estar a reiniciar */ });
+    }, 5000);
+  }
+
+  // ---------------------------------------------------------------- cópias de segurança
+  var bk = $('.js-bk');
+  if (bk && bk.getAttribute('data-busy') === '1') {
+    setInterval(function () {
+      fetch('/admin/backups/status', { headers: { 'Accept': 'application/json' }, credentials: 'same-origin' })
+        .then(function (r) { return r.json(); })
+        .then(function (j) {
+          if (!j.pending && !(j.status && j.status.state === 'running')) { window.location.reload(); }
+        }).catch(function () {});
     }, 5000);
   }
 

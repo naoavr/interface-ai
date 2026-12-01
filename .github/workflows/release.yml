@@ -56,10 +56,11 @@ jobs:
           set -e
           php -v | head -1
           find app -name '*.php' -print0 | xargs -0 -n1 php -l > /dev/null
-          bash -n install.sh update.sh tests/e2e/run.sh tests/update/run.sh
-          shellcheck -S warning install.sh update.sh tests/e2e/run.sh tests/update/run.sh
-          python3 -m py_compile nlp-service/app/*.py tests/e2e/fakes.py
+          bash -n install.sh update.sh backup.sh tests/e2e/run.sh tests/update/run.sh tests/backup/run.sh
+          shellcheck -S warning install.sh update.sh backup.sh tests/e2e/run.sh tests/update/run.sh tests/backup/run.sh
+          python3 -m py_compile nlp-service/app/*.py tests/e2e/fakes.py tests/ui/*.py
           tests/update/run.sh
+          tests/backup/run.sh
 
       - name: Notas da versão (README)
         if: steps.v.outputs.exists == '0'

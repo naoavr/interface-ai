@@ -1,5 +1,5 @@
 <?php
-/** IDDMask v1.3.0 — conta: chave API, palavra-passe e consumo */
+/** IDDMask v1.5.0 — conta: chave API, palavra-passe e consumo */
 defined('IDDMASK') || exit;
 use IDDMask\Web\View as V;
 $tot = ['requests' => 0, 'input_tokens' => 0, 'output_tokens' => 0, 'cache_read_tokens' => 0, 'cache_creation_tokens' => 0, 'local_cache_hits' => 0, 'cost_usd' => 0.0];
@@ -38,6 +38,30 @@ foreach ($usage as $r) {
           <form class="js-confirm mt12" data-confirm="Remover a chave? Os pedidos à IA deixam de funcionar até adicionar outra." method="post" action="/account/key">
             <input type="hidden" name="_csrf" value="<?= V::e($csrf) ?>"><input type="hidden" name="remove" value="1">
             <button class="btn danger sm" type="submit">Remover chave</button>
+          </form>
+        <?php endif; ?>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-h"><h2>Verificação em dois passos</h2>
+        <?= $user['totp_enabled_at'] ? '<span class="pill ok">Ativa</span>' : '<span class="pill warn">Desligada</span>' ?></div>
+      <div class="card-b">
+        <?php if (!$user['totp_enabled_at']): ?>
+          <p class="muted small">Além da palavra-passe, pede um código da aplicação de autenticação do telemóvel. Recomendado: os documentos são confidenciais.</p>
+          <a class="btn primary" href="/account/2fa">Ativar</a>
+        <?php else: ?>
+          <p class="small">Ativa desde <?= V::date($user['totp_enabled_at']) ?> · <?= (int) $codesLeft ?> código(s) de recuperação por usar.</p>
+          <form class="inline-fields mt12" method="post" action="/account/2fa/codes">
+            <input type="hidden" name="_csrf" value="<?= V::e($csrf) ?>">
+            <input type="text" name="code" inputmode="numeric" placeholder="Código atual" aria-label="Código atual" autocomplete="one-time-code" required>
+            <button class="btn sm" type="submit">Gerar novos códigos de recuperação</button>
+          </form>
+          <form class="inline-fields mt12 js-confirm" data-confirm="Desligar a verificação em dois passos?" method="post" action="/account/2fa/disable">
+            <input type="hidden" name="_csrf" value="<?= V::e($csrf) ?>">
+            <input type="password" name="password" placeholder="Palavra-passe" aria-label="Palavra-passe" autocomplete="current-password" required>
+            <input type="text" name="code" inputmode="numeric" placeholder="Código" aria-label="Código" autocomplete="one-time-code" required>
+            <button class="btn sm danger" type="submit">Desligar</button>
           </form>
         <?php endif; ?>
       </div>

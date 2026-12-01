@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =====================================================================
-# IDDMask v1.4.0 — instalação nativa (sem Docker)
+# IDDMask v1.5.0 — instalação nativa (sem Docker)
 #
 # Suportado: Debian 12 / 13, Ubuntu 22.04 / 24.04 (x86_64), numa VM dedicada.
 # Pode ser executado várias vezes: atualiza o código e as dependências e
@@ -21,7 +21,7 @@
 # =====================================================================
 set -euo pipefail
 
-IDD_VERSION="1.4.0"
+IDD_VERSION="1.5.0"
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 APP_USER="iddmask"
@@ -346,6 +346,12 @@ default_model = claude-sonnet-5-5
 max_tokens = 4096
 timeout = 300
 
+[models]
+; modelos usados quando um projeto tem o modelo «auto» (e para resumir conversas longas)
+fast = claude-haiku-5-5
+balanced = claude-sonnet-5-5
+strong = claude-opus-5-5
+
 [storage]
 dir = ${STORAGE_DIR}
 
@@ -464,6 +470,34 @@ systemctl enable --now iddmask-update-check.timer >/dev/null 2>&1
 c_ok "Atualizações pelo GitHub configuradas (Administração > Atualizações)"
 
 # ---------------------------------------------------------------------
+# 10b. Cópias de segurança diárias
+# ---------------------------------------------------------------------
+install -d -m 0750 -o root -g "$APP_USER" /var/lib/iddmask-backup
+install -d -m 0750 -o "$APP_USER" -g "$APP_USER" "${DATA_DIR}/backup-request"
+install -m 0750 -o root -g root "${SRC_DIR}/backup.sh" "${APP_ROOT}/backup.sh"
+if [ ! -f "${CONF_DIR}/backup.conf" ]; then
+  cat > "${CONF_DIR}/backup.conf" <<BKC
+# IDDMask — cópias de segurança (backup.sh)
+# Pasta de destino: pode ser um disco ou partilha montada (NFS/SMB, ex.: o QNAP).
+BACKUP_DIR=/var/backups/iddmask
+# Quantas cópias diárias e semanais guardar
+KEEP_DAILY=7
+KEEP_WEEKLY=4
+# 1 = incluir a chave-mestra (app.ini) nas cópias. NÃO recomendado: quem tiver
+# a cópia decifra tudo. Guarde o app.ini à parte, noutro local.
+INCLUDE_MASTER_KEY=0
+BKC
+  chmod 0640 "${CONF_DIR}/backup.conf"
+fi
+for u in iddmask-backup.service iddmask-backup.timer iddmask-backup-request.service iddmask-backup-request.path; do
+  install -m 0644 "${SRC_DIR}/systemd/${u}" "/etc/systemd/system/${u}"
+done
+systemctl daemon-reload
+systemctl enable --now iddmask-backup.timer >/dev/null 2>&1
+systemctl enable --now iddmask-backup-request.path >/dev/null 2>&1
+c_ok "Cópias de segurança diárias (01h30) configuradas (Administração > Cópias de segurança)"
+
+# ---------------------------------------------------------------------
 # 11. Testes finais
 # ---------------------------------------------------------------------
 if [ "$RUN_TESTS" -eq 1 ]; then
@@ -525,6 +559,8 @@ cat <<EOF
   Comandos:         ${PHPCLI} help
   Primeiro admin:   ${PHPCLI} user:add <email> "<nome>" --admin
   Logs web:         /var/log/nginx/iddmask.error.log, /var/log/iddmask/php-error.log
+  Cópias:           Administração > Cópias de segurança · /etc/iddmask/backup.conf
+                    restaurar: sudo ${APP_ROOT}/backup.sh restore <pasta>
   Atualizações:     Administração > Atualizações (tags vX.Y.Z do GitHub)
                     ou: sudo ${APP_ROOT}/update.sh apply vX.Y.Z
 

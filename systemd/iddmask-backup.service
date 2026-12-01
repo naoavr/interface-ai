@@ -1,0 +1,11 @@
+# IDDMask v1.5.0 — cópia de segurança (base de dados, ficheiros cifrados, configuração sem chave-mestra)
+[Unit]
+Description=IDDMask cópia de segurança
+After=mariadb.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/iddmask/backup.sh run
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=6h

@@ -71,6 +71,56 @@ final class Pages
             Http::flash('error', 'Email ou palavra-passe incorretos.');
             Http::redirect('/login');
         }
+        if ($this->app->users()->totpEnabled($uid)) {
+            session_regenerate_id(true);
+            $_SESSION['pending_uid'] = $uid;
+            $_SESSION['pending_at'] = time();
+            Http::redirect('/login/2fa');
+        }
+        Http::login($uid);
+        Http::redirect('/');
+    }
+
+    private function pendingUid(): ?int
+    {
+        $uid = (int) ($_SESSION['pending_uid'] ?? 0);
+        if (!$uid || time() - (int) ($_SESSION['pending_at'] ?? 0) > 300) {
+            unset($_SESSION['pending_uid'], $_SESSION['pending_at']);
+            return null;
+        }
+        return $uid;
+    }
+
+    public function login2faForm(): void
+    {
+        if ($this->pendingUid() === null) {
+            Http::redirect('/login');
+        }
+        Http::render($this->app, 'login_2fa', ['layout' => 'layout_bare', 'title' => 'Verificação em dois passos']);
+    }
+
+    public function login2faPost(): void
+    {
+        Http::checkCsrf();
+        $uid = $this->pendingUid();
+        if ($uid === null) {
+            Http::flash('error', 'O tempo para introduzir o código expirou. Entre novamente.');
+            Http::redirect('/login');
+        }
+        $fails = (int) $this->app->db->value(
+            "SELECT COUNT(*) FROM audit_log WHERE action = 'totp_failed' AND user_id = ? AND created_at > UTC_TIMESTAMP() - INTERVAL 15 MINUTE", [$uid]
+        );
+        if ($fails >= 5) {
+            unset($_SESSION['pending_uid'], $_SESSION['pending_at']);
+            Http::flash('error', 'Demasiadas tentativas. Aguarde 15 minutos.');
+            Http::redirect('/login');
+        }
+        if (!$this->app->users()->verifySecondFactor($uid, Http::str('code'))) {
+            usleep(random_int(200000, 500000));
+            Http::flash('error', 'Código inválido.');
+            Http::redirect('/login/2fa');
+        }
+        unset($_SESSION['pending_uid'], $_SESSION['pending_at']);
         Http::login($uid);
         Http::redirect('/');
     }
@@ -197,6 +247,7 @@ final class Pages
                 'description' => Http::str('description') ?: null,
                 'instructions' => Http::str('instructions') ?: null,
                 'default_model' => Http::str('default_model') ?: 'claude-sonnet-5-5',
+                'batch_model' => Http::str('batch_model') ?: 'claude-haiku-5-5',
                 'review_required' => isset($_POST['review_required']),
                 'cache_ttl' => Http::str('cache_ttl'),
                 'full_doc_words' => Http::int('full_doc_words', 30000),
@@ -302,6 +353,53 @@ final class Pages
         readfile($tmp);
         @unlink($tmp);
         exit;
+    }
+
+    // ==================================================================
+    // Análise em massa (Batch API) e metadados
+    // ==================================================================
+    public function analysis(int $pid): void
+    {
+        $ws = $this->ws();
+        $project = $ws->project($pid);
+        $batch = $ws->batch();
+        $f = [
+            'folder_id' => isset($_GET['f']) && is_numeric($_GET['f']) ? (int) $_GET['f'] : null,
+            'tipo' => Http::str('tipo'), 'data_de' => Http::str('de'), 'data_ate' => Http::str('ate'),
+            'valor_min' => Http::str('vmin'), 'texto' => Http::str('q'),
+        ];
+        Http::render($this->app, 'analysis', [
+            'title' => 'Análise · ' . $project['name'], 'project' => $project, 'folders' => $ws->folders($pid),
+            'batches' => $batch->list($pid), 'rows' => $batch->metadata($pid, $f), 'types' => $batch->types($pid), 'f' => $f,
+            'ready' => (int) $this->app->db->value("SELECT COUNT(*) FROM documents WHERE project_id = ? AND status = 'ready'", [$pid]),
+            'prices' => $this->app->db->all('SELECT model FROM model_prices ORDER BY input_per_mtok'),
+        ]);
+    }
+
+    public function analysisStart(int $pid): void
+    {
+        $ws = $this->ws();
+        $this->action(function () use ($ws, $pid) {
+            $folder = Http::str('folder_id');
+            $n = $ws->batch()->start($pid, $folder !== '' && is_numeric($folder) ? (int) $folder : null, true,
+                Http::str('model') ?: null, isset($_POST['only_missing']));
+            return "Análise enviada (lote #{$n}). A maioria dos lotes termina em menos de 1 hora; os resultados aparecem aqui.";
+        }, "/p/{$pid}/analysis");
+    }
+
+    public function batchCancel(int $bid): void
+    {
+        $ws = $this->ws();
+        $pid = (int) $this->app->db->value(
+            'SELECT b.project_id FROM batches b JOIN projects p ON p.id = b.project_id WHERE b.id = ? AND p.user_id = ?', [$bid, $ws->userId]
+        );
+        if (!$pid) {
+            throw new NotFound('Lote');
+        }
+        $this->action(function () use ($ws, $bid) {
+            $ws->batch()->cancel($bid);
+            return 'Cancelamento pedido. Os documentos já processados são importados na mesma.';
+        }, "/p/{$pid}/analysis");
     }
 
     // ==================================================================
@@ -436,9 +534,75 @@ final class Pages
         $user = $this->app->users()->get($ws->userId);
         Http::render($this->app, 'account', [
             'title' => 'Conta', 'user' => $user, 'usage' => $ws->usage(),
+            'codesLeft' => $this->app->users()->recoveryCodesLeft($ws->userId),
             'platformAvailable' => $this->app->config->str('anthropic', 'platform_key') !== '',
             'projectNames' => array_column($ws->projects(true), 'name', 'id'),
         ]);
+    }
+
+    // ------------------------------------------------------------------
+    // 2FA na conta
+    // ------------------------------------------------------------------
+    public function account2fa(): void
+    {
+        $ws = $this->ws();
+        $users = $this->app->users();
+        if ($users->totpEnabled($ws->userId)) {
+            Http::redirect('/account');
+        }
+        $_SESSION['totp_setup'] ??= \IDDMask\Totp::newSecret();
+        $u = $users->get($ws->userId);
+        Http::render($this->app, 'totp_setup', [
+            'title' => 'Ativar verificação em dois passos', 'secret' => $_SESSION['totp_setup'],
+            'uri' => \IDDMask\Totp::uri($_SESSION['totp_setup'], $u['email']),
+        ]);
+    }
+
+    public function account2faEnable(): void
+    {
+        $ws = $this->ws();
+        Http::checkCsrf();
+        $secret = (string) ($_SESSION['totp_setup'] ?? '');
+        try {
+            if ($secret === '') {
+                throw new UserError('A configuração expirou. Comece de novo.');
+            }
+            $codes = $this->app->users()->enableTotp($ws->userId, $secret, Http::str('code'));
+        } catch (UserError $e) {
+            Http::flash('error', $e->getMessage());
+            Http::redirect('/account/2fa');
+        }
+        unset($_SESSION['totp_setup']);
+        Http::render($this->app, 'totp_codes', ['title' => 'Códigos de recuperação', 'codes' => $codes, 'first' => true]);
+    }
+
+    public function account2faCodes(): void
+    {
+        $ws = $this->ws();
+        Http::checkCsrf();
+        if (!$this->app->users()->verifySecondFactor($ws->userId, Http::str('code'))) {
+            Http::flash('error', 'Código inválido.');
+            Http::redirect('/account');
+        }
+        $codes = $this->app->users()->newRecoveryCodes($ws->userId);
+        Http::render($this->app, 'totp_codes', ['title' => 'Códigos de recuperação', 'codes' => $codes, 'first' => false]);
+    }
+
+    public function account2faDisable(): void
+    {
+        $ws = $this->ws();
+        $this->action(function () use ($ws) {
+            $users = $this->app->users();
+            $u = $users->get($ws->userId);
+            if ($users->authenticate($u['email'], (string) ($_POST['password'] ?? '')) === null) {
+                throw new UserError('A palavra-passe está incorreta.');
+            }
+            if (!$users->verifySecondFactor($ws->userId, Http::str('code'))) {
+                throw new UserError('Código inválido.');
+            }
+            $users->disableTotp($ws->userId);
+            return 'Verificação em dois passos desativada.';
+        }, '/account');
     }
 
     public function accountKey(): void
@@ -549,6 +713,79 @@ final class Pages
         }, '/admin/updates');
     }
 
+    // ==================================================================
+    // Cópias de segurança (só administradores)
+    // ==================================================================
+    public function backups(): void
+    {
+        Http::requireAdmin($this->app);
+        Http::render($this->app, 'backups', ['title' => 'Cópias de segurança', 'b' => (new \IDDMask\Backups($this->app))->state()]);
+    }
+
+    public function backupsRun(): void
+    {
+        $me = Http::requireAdmin($this->app);
+        $this->action(function () use ($me) {
+            (new \IDDMask\Backups($this->app))->requestRun($me['id']);
+            return 'Cópia pedida. Pode demorar alguns minutos, conforme o volume de documentos.';
+        }, '/admin/backups');
+    }
+
+    public function backupsStatus(): void
+    {
+        Http::requireAdmin($this->app);
+        $s = (new \IDDMask\Backups($this->app))->state();
+        Http::json(['status' => $s['status'], 'pending' => $s['pending']]);
+    }
+
+    // ==================================================================
+    // Preços dos modelos (só administradores)
+    // ==================================================================
+    public function prices(): void
+    {
+        Http::requireAdmin($this->app);
+        Http::render($this->app, 'prices', [
+            'title' => 'Preços dos modelos',
+            'prices' => $this->app->db->all('SELECT * FROM model_prices ORDER BY input_per_mtok DESC, model'),
+        ]);
+    }
+
+    public function pricesSave(): void
+    {
+        $me = Http::requireAdmin($this->app);
+        $this->action(function () use ($me) {
+            $db = $this->app->db;
+            $num = static fn($v) => max(0.0, (float) str_replace(',', '.', (string) $v));
+            foreach ((array) ($_POST['p'] ?? []) as $model => $r) {
+                if (!is_array($r) || !preg_match('/^[a-z0-9._-]{3,64}$/', (string) $model)) {
+                    continue;
+                }
+                if (!empty($r['delete'])) {
+                    $db->run('DELETE FROM model_prices WHERE model = ?', [$model]);
+                    continue;
+                }
+                $db->run(
+                    'UPDATE model_prices SET input_per_mtok = ?, output_per_mtok = ?, cache_write_mult = ?, cache_write_1h_mult = ?,
+                            cache_read_mult = ?, batch_mult = ? WHERE model = ?',
+                    [$num($r['in'] ?? 0), $num($r['out'] ?? 0), $num($r['cw'] ?? 1.25), $num($r['cw1h'] ?? 2), $num($r['cr'] ?? 0.1), $num($r['batch'] ?? 0.5), $model]
+                );
+            }
+            $new = strtolower(Http::str('new_model'));
+            if ($new !== '') {
+                if (!preg_match('/^[a-z0-9._-]{3,64}$/', $new)) {
+                    throw new UserError('Identificador de modelo inválido (ex.: claude-sonnet-5-5).');
+                }
+                $db->run(
+                    'INSERT IGNORE INTO model_prices (model, input_per_mtok, output_per_mtok, cache_write_mult, cache_write_1h_mult, cache_read_mult, batch_mult)
+                     VALUES (?, ?, ?, 1.25, 2, 0.1, 0.5)',
+                    [$new, $num($_POST['new_in'] ?? 0), $num($_POST['new_out'] ?? 0)]
+                );
+            }
+            $this->app->audit($me['id'], null, 'prices_updated');
+            return 'Preços guardados.';
+        }, '/admin/prices');
+    }
+
     public function adminUserCreate(): void
     {
         Http::requireAdmin($this->app);
@@ -578,6 +815,9 @@ final class Pages
                 case 'password':
                     $users->setPassword($uid, (string) ($_POST['password'] ?? ''));
                     return 'Palavra-passe redefinida.';
+                case 'totp':
+                    $users->disableTotp($uid, $me['id']);
+                    return 'Verificação em dois passos desligada para esta conta. O utilizador pode voltar a ativá-la.';
                 case 'delete':
                     if (Http::str('confirm') !== $u['email']) {
                         throw new UserError('Para apagar, escreva o email exato da conta.');

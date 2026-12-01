@@ -76,7 +76,7 @@ final class Users
     {
         $u = $this->app->db->one(
             'SELECT id, email, name, role, active, anthropic_key_hint, anthropic_key_set_at, allow_platform_key,
-                    created_at, last_login_at
+                    totp_enabled_at, created_at, last_login_at
              FROM users WHERE id = ?',
             [$userId]
         );
@@ -92,7 +92,7 @@ final class Users
     {
         return $this->app->db->all(
             'SELECT id, email, name, role, active, (anthropic_key_enc IS NOT NULL) AS has_own_key,
-                    allow_platform_key, created_at, last_login_at
+                    allow_platform_key, (totp_secret_enc IS NOT NULL) AS has_2fa, created_at, last_login_at
              FROM users ORDER BY email'
         );
     }
@@ -116,6 +116,91 @@ final class Users
     {
         $this->app->db->run('UPDATE users SET allow_platform_key = ? WHERE id = ?', [$allow ? 1 : 0, $userId]);
         $this->app->audit($userId, null, 'platform_key_' . ($allow ? 'allowed' : 'revoked'));
+    }
+
+    // ------------------------------------------------------------------
+    // Autenticação de dois passos (TOTP)
+    // ------------------------------------------------------------------
+    public function totpEnabled(int $userId): bool
+    {
+        return (bool) $this->app->db->value('SELECT totp_secret_enc IS NOT NULL FROM users WHERE id = ?', [$userId]);
+    }
+
+    /**
+     * Ativa o 2FA depois de o utilizador provar que leu o segredo (código válido).
+     * @return string[] códigos de recuperação (mostrados uma única vez)
+     */
+    public function enableTotp(int $userId, string $secret, string $code): array
+    {
+        $step = Totp::verify($secret, $code);
+        if ($step === null) {
+            throw new UserError('Código inválido. Confirme a hora do telemóvel e tente de novo.');
+        }
+        $this->app->db->run(
+            'UPDATE users SET totp_secret_enc = ?, totp_enabled_at = UTC_TIMESTAMP(), totp_last_step = ? WHERE id = ?',
+            [$this->app->crypto->wrap($secret, "totp|{$userId}"), $step, $userId]
+        );
+        $this->app->audit($userId, null, 'totp_enabled');
+        return $this->newRecoveryCodes($userId);
+    }
+
+    /** @return string[] */
+    public function newRecoveryCodes(int $userId): array
+    {
+        $codes = [];
+        $this->app->db->tx(function (Db $db) use ($userId, &$codes) {
+            $db->run('DELETE FROM user_recovery_codes WHERE user_id = ?', [$userId]);
+            for ($i = 0; $i < 10; $i++) {
+                $c = strtolower(substr(Totp::base32Encode(random_bytes(10)), 0, 10));
+                $c = substr($c, 0, 5) . '-' . substr($c, 5);
+                $codes[] = $c;
+                $db->run('INSERT INTO user_recovery_codes (user_id, code_hash) VALUES (?, ?)', [$userId, password_hash($c, PASSWORD_DEFAULT)]);
+            }
+        });
+        $this->app->audit($userId, null, 'recovery_codes_generated');
+        return $codes;
+    }
+
+    /** Valida um código do autenticador ou um código de recuperação (que fica gasto). */
+    public function verifySecondFactor(int $userId, string $code): bool
+    {
+        $u = $this->app->db->one('SELECT totp_secret_enc, totp_last_step FROM users WHERE id = ?', [$userId]);
+        if (!$u || $u['totp_secret_enc'] === null) {
+            return false;
+        }
+        $code = trim($code);
+        if (preg_match('/^\d{3}\s?\d{3}$/', $code)) {
+            $secret = $this->app->crypto->unwrap($u['totp_secret_enc'], "totp|{$userId}");
+            $step = Totp::verify($secret, $code, $u['totp_last_step'] !== null ? (int) $u['totp_last_step'] : null);
+            if ($step !== null) {
+                $this->app->db->run('UPDATE users SET totp_last_step = ? WHERE id = ?', [$step, $userId]);
+                return true;
+            }
+        } else {
+            $norm = strtolower(preg_replace('/[^A-Za-z0-9]/', '', $code) ?? '');
+            $norm = substr($norm, 0, 5) . '-' . substr($norm, 5);
+            foreach ($this->app->db->all('SELECT id, code_hash FROM user_recovery_codes WHERE user_id = ? AND used_at IS NULL', [$userId]) as $r) {
+                if (password_verify($norm, $r['code_hash'])) {
+                    $this->app->db->run('UPDATE user_recovery_codes SET used_at = UTC_TIMESTAMP() WHERE id = ?', [$r['id']]);
+                    $this->app->audit($userId, null, 'recovery_code_used');
+                    return true;
+                }
+            }
+        }
+        $this->app->audit($userId, null, 'totp_failed');
+        return false;
+    }
+
+    public function recoveryCodesLeft(int $userId): int
+    {
+        return (int) $this->app->db->value('SELECT COUNT(*) FROM user_recovery_codes WHERE user_id = ? AND used_at IS NULL', [$userId]);
+    }
+
+    public function disableTotp(int $userId, ?int $byAdmin = null): void
+    {
+        $this->app->db->run('UPDATE users SET totp_secret_enc = NULL, totp_enabled_at = NULL, totp_last_step = NULL WHERE id = ?', [$userId]);
+        $this->app->db->run('DELETE FROM user_recovery_codes WHERE user_id = ?', [$userId]);
+        $this->app->audit($byAdmin ?? $userId, null, 'totp_disabled', $byAdmin ? ['user_id' => $userId] : []);
     }
 
     // ------------------------------------------------------------------

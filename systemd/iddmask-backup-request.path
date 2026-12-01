@@ -1,0 +1,10 @@
+# IDDMask v1.5.0 — vigia os pedidos de cópia da Administração
+[Unit]
+Description=IDDMask pedidos de cópia de segurança
+
+[Path]
+PathExists=/var/lib/iddmask/backup-request/request
+Unit=iddmask-backup-request.service
+
+[Install]
+WantedBy=multi-user.target

@@ -69,7 +69,7 @@ final class Workspace
                 mb_substr($name, 0, 190),
                 $opts['description'] ?? null,
                 $opts['instructions'] ?? null,
-                $opts['default_model'] ?? $this->app->config->str('anthropic', 'default_model', 'claude-sonnet-5-5'),
+                ($opts['default_model'] ?? null) ?: $this->app->config->str('anthropic', 'default_model', 'claude-sonnet-5-5'),
                 isset($opts['review_required']) ? (int) (bool) $opts['review_required'] : 1,
                 ($opts['cache_ttl'] ?? '5m') === '1h' ? '1h' : '5m',
                 $keyEnc,
@@ -94,7 +94,7 @@ final class Workspace
     {
         $this->project($projectId);
         $allowed = [
-            'name' => 's', 'description' => 's', 'instructions' => 's', 'default_model' => 's',
+            'name' => 's', 'description' => 's', 'instructions' => 's', 'default_model' => 's', 'batch_model' => 's',
             'review_required' => 'b', 'cache_ttl' => 'ttl', 'full_doc_words' => 'i',
             'chunk_words' => 'i', 'chunk_overlap' => 'i', 'min_score' => 'f', 'mask_types' => 'types',
         ];
@@ -159,6 +159,11 @@ final class Workspace
     public function chat(): Chat
     {
         return new Chat($this);
+    }
+
+    public function batch(): Batch
+    {
+        return new Batch($this);
     }
 
     // ==================================================================

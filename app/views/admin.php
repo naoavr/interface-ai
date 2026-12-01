@@ -6,7 +6,7 @@ use IDDMask\Web\View as V;
 <main class="main">
   <div class="page-head">
     <div><div class="crumbs">Gestão de contas — sem acesso a projetos ou documentos</div><h1>Administração</h1></div>
-    <div class="actions"><a class="btn" href="/admin/updates">Atualizações</a></div>
+    <div class="actions"><a class="btn" href="/admin/prices">Preços dos modelos</a><a class="btn" href="/admin/backups">Cópias de segurança</a><a class="btn" href="/admin/updates">Atualizações</a></div>
   </div>
 
   <div class="grid2">
@@ -38,7 +38,7 @@ use IDDMask\Web\View as V;
         <tr>
           <td class="name"><?= V::e($u['name']) ?><div class="muted small"><?= V::e($u['email']) ?></div></td>
           <td><?= $u['role'] === 'admin' ? 'Administrador' : 'Utilizador' ?></td>
-          <td><?= (int) $u['active'] ? '<span class="pill ok">Ativa</span>' : '<span class="pill grey">Desativada</span>' ?></td>
+          <td><?= (int) $u['active'] ? '<span class="pill ok">Ativa</span>' : '<span class="pill grey">Desativada</span>' ?><?= (int) ($u['has_2fa'] ?? 0) ? ' <span class="pill info">2FA</span>' : '' ?></td>
           <td><?= (int) $u['has_own_key'] ? 'própria' : ((int) $u['allow_platform_key'] ? 'plataforma' : '<span class="muted">nenhuma</span>') ?></td>
           <td class="muted"><?= V::date($u['last_login_at']) ?></td>
           <td class="act">
@@ -53,6 +53,11 @@ use IDDMask\Web\View as V;
                 <input type="password" name="password" minlength="10" placeholder="Nova palavra-passe" aria-label="Nova palavra-passe" autocomplete="new-password" required>
                 <button class="btn sm" type="submit">Redefinir</button>
               </form>
+              <?php if ((int) ($u['has_2fa'] ?? 0)): ?>
+              <form class="inline-fields js-confirm" data-confirm="Desligar a verificação em dois passos desta conta (ex.: perdeu o telemóvel e os códigos)?" method="post" action="/admin/users/<?= $id ?>/totp">
+                <input type="hidden" name="_csrf" value="<?= V::e($csrf) ?>"><button class="btn sm" type="submit">Desligar 2FA</button>
+              </form>
+              <?php endif; ?>
               <form class="inline-fields js-confirm" data-confirm="Apagar a conta e TODOS os dados dela? Irreversível." method="post" action="/admin/users/<?= $id ?>/delete">
                 <input type="hidden" name="_csrf" value="<?= V::e($csrf) ?>">
                 <input type="text" name="confirm" placeholder="Escreva o email para apagar" aria-label="Confirmar email" autocomplete="off">

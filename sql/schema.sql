@@ -1,5 +1,7 @@
 -- =====================================================================
--- IDDMask v1.2.0 — esquema da base de dados
+-- IDDMask — esquema BASE da base de dados (versão 1.2.0)
+-- As alterações seguintes estão em sql/migrations/ e são aplicadas por
+-- "php cli/iddmask.php migrate" logo a seguir (instalação nova ou atualização).
 -- Requer MariaDB 11.7+ (recomendado 11.8 LTS) por causa do tipo VECTOR.
 --
 -- Princípios:

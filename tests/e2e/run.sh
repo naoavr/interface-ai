@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =====================================================================
-# IDDMask v1.2.0 — teste de ponta a ponta (multi-utilizador, isolamento,
+# IDDMask v1.5.0 — teste de ponta a ponta (multi-utilizador, isolamento,
 # mascaramento, cache). NÃO correr em produção: usa uma BD de teste.
 #
 # Requisitos: serviço NLP a correr, tests/e2e/fakes.py a correr
@@ -8,6 +8,7 @@
 #   [anthropic] api_url = http://127.0.0.1:9911
 #               platform_key = sk-ant-platform-xxxxxxxxxxxxxxxxxxxxxxxxxxxx
 #   [db] … uma base de dados VAZIA
+#   [app] batch_poll_delay = 0   (para o worker consultar o lote de imediato)
 #
 # Uso: IDDMASK_CONFIG=/caminho/teste.ini FAKE_LOG=/caminho/anthropic.log tests/e2e/run.sh
 # =====================================================================
@@ -90,6 +91,38 @@ print(n)
 PY
 )
 expect "zero valores reais nos pedidos" "$LEAKS" "^0$"
+
+echo "== análise em massa (Batch API) e metadados"
+expect "lote enviado" "$($C analysis ana@teste.pt "$PA" --all 2>&1)" "enviado"
+$C worker --once >/dev/null
+META=$($C meta ana@teste.pt "$PA")
+expect "metadados importados (1 documento falha de propósito)" "$(echo "$META" | tail -1)" "1 documento"
+expect "metadados reidentificados" "$META" "Carlos Manuel Ribeiro"
+expect "filtro por prazo" "$($C meta ana@teste.pt "$PA" --de=2027-01-01 --ate=2027-12-31 | tail -1)" "1 documento"
+expect "filtro sem resultados" "$($C meta ana@teste.pt "$PA" --de=2030-01-01 | tail -1)" "0 documento"
+expect "lote sem dados reais" "$(python3 - "$FAKE_LOG" <<'PY'
+import json, sys
+n = 0
+for l in open(sys.argv[1]):
+    r = json.loads(l)
+    if r.get("path") == "/v1/messages/batches":
+        raw = json.dumps(r["body"], ensure_ascii=False)
+        n += 1 if any(w in raw for w in ["Ribeiro", "123456789", "PT50 0002"]) else 0
+print(n)
+PY
+)" "^0$"
+
+echo "== modelo automático e resumo do histórico"
+PC=$($C project:add ana@teste.pt "Projeto auto" --no-review --model=auto | grep -o '[0-9]\+')
+$C doc:add ana@teste.pt "$PC" "$TMP/A/Contratos" >/dev/null; $C worker --once >/dev/null
+R=$($C ask ana@teste.pt "$PC" "Qual o NIF do Carlos Manuel Ribeiro?")
+CONV=$(echo "$R" | grep -o 'conversa [0-9]*' | grep -o '[0-9]*')
+expect "pergunta direta vai para o modelo rápido" "$(python3 -c "import json;print([json.loads(l)['body'].get('model') for l in open('$FAKE_LOG')][-1])")" "claude-haiku-5-5"
+$C ask ana@teste.pt "$PC" "Analisa os riscos deste contrato" --conv="$CONV" >/dev/null
+expect "conversa mantém o modelo (cache)" "$(python3 -c "import json;print([json.loads(l)['body'].get('model') for l in open('$FAKE_LOG')][-1])")" "claude-haiku-5-5"
+for i in $(seq 1 10); do $C ask ana@teste.pt "$PC" "Pergunta de seguimento número $i sobre o IBAN" --conv="$CONV" >/dev/null; done
+expect "mensagens antigas resumidas" "$(grep -c 'Resume a conversa' "$FAKE_LOG")" "1"
+expect "resumo enviado no pedido seguinte" "$(python3 -c "import json;b=[json.loads(l)['body'] for l in open('$FAKE_LOG')][-1];print(any('Resumo da parte anterior' in x['text'] for x in b['system']), len(b['messages']))")" "True 13"
 
 echo "== apagar conta"
 expect "conta do Bruno apagada" "$($C user:delete bruno@teste.pt --yes)" "apagada"

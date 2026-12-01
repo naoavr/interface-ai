@@ -72,6 +72,20 @@ final class Jobs
                     $hasStaging = (bool) $this->db->value('SELECT 1 FROM document_staging WHERE document_id = ?', [$docId]);
                     $hasStaging ? $ws->indexer()->finalize((int) $docId) : $ws->indexer()->process((int) $docId, true);
                     break;
+                case 'batch_poll':
+                    $payload = json_decode((string) $job['payload'], true) ?: [];
+                    $bid = (int) ($payload['batch_id'] ?? 0);
+                    $ws = $this->app->workspace((int) $job['user_id']);
+                    if ($ws->batch()->poll($bid)) {
+                        $age = (int) $this->db->value('SELECT TIMESTAMPDIFF(HOUR, submitted_at, UTC_TIMESTAMP()) FROM batches WHERE id = ?', [$bid]);
+                        if ($age > 30) {
+                            $this->db->run("UPDATE batches SET status = 'error', error_msg = 'Sem resultados após 30 horas.' WHERE id = ?", [$bid]);
+                        } else {
+                            $this->enqueue('batch_poll', (int) $job['user_id'], (int) $job['project_id'], null, ['batch_id' => $bid],
+                                $this->app->config->int('app', 'batch_repoll_delay', 300));
+                        }
+                    }
+                    break;
                 case 'cleanup':
                     $this->cleanup();
                     break;

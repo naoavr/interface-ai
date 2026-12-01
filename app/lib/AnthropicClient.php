@@ -75,6 +75,60 @@ final class AnthropicClient
         }
     }
 
+    // ------------------------------------------------------------------
+    // Batch API (50% do preço; resultados até 24 h)
+    // ------------------------------------------------------------------
+    public function createBatch(string $apiKey, array $requests): array
+    {
+        return $this->json('POST', '/v1/messages/batches', $apiKey, ['requests' => $requests]);
+    }
+
+    public function getBatch(string $apiKey, string $batchId): array
+    {
+        if (!preg_match('/^[A-Za-z0-9_-]{1,128}$/', $batchId)) {
+            throw new \RuntimeException('Identificador de lote inválido.');
+        }
+        return $this->json('GET', '/v1/messages/batches/' . $batchId, $apiKey, null);
+    }
+
+    public function cancelBatch(string $apiKey, string $batchId): array
+    {
+        if (!preg_match('/^[A-Za-z0-9_-]{1,128}$/', $batchId)) {
+            throw new \RuntimeException('Identificador de lote inválido.');
+        }
+        return $this->json('POST', '/v1/messages/batches/' . $batchId . '/cancel', $apiKey, null);
+    }
+
+    /** Resultados (JSONL). Só aceita URLs do próprio endpoint da API, para nunca enviar a chave para outro lado. */
+    public function batchResults(string $apiKey, string $resultsUrl): string
+    {
+        if (strncmp($resultsUrl, $this->baseUrl . '/', strlen($this->baseUrl) + 1) !== 0) {
+            throw new \RuntimeException('URL de resultados fora da API Anthropic: recusado.');
+        }
+        [$status, $body] = $this->request('GET', substr($resultsUrl, strlen($this->baseUrl)), $apiKey, null, $this->timeout);
+        if ($status !== 200) {
+            throw new \RuntimeException("API Anthropic (resultados do lote): HTTP {$status}");
+        }
+        return $body;
+    }
+
+    private function json(string $method, string $path, string $apiKey, ?array $payload): array
+    {
+        [$status, $body] = $this->request($method, $path, $apiKey, $payload, 120);
+        $data = json_decode($body, true);
+        if ($status === 200 && is_array($data)) {
+            return $data;
+        }
+        $err = is_array($data) ? ($data['error']['message'] ?? '') : substr($body, 0, 300);
+        if ($status === 401 || $status === 403) {
+            throw new UserError('A chave da API Anthropic foi recusada. Verifique a chave nas definições da conta.');
+        }
+        if ($status === 400 || $status === 413) {
+            throw new UserError('Pedido recusado pela API: ' . $err);
+        }
+        throw new \RuntimeException("API Anthropic {$path}: HTTP {$status} {$err}");
+    }
+
     /** @return array{0:int,1:string} */
     private function request(string $method, string $path, string $apiKey, ?array $payload, int $timeout, ?callable $tick = null): array
     {

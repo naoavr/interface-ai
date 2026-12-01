@@ -1,13 +1,13 @@
 <?php
 /**
- * IDDMask v1.4.0 — arranque comum (web e CLI)
+ * IDDMask v1.5.0 — arranque comum (web e CLI)
  * Requer PHP 8.1+ com pdo_mysql, sodium, curl, mbstring.
  */
 declare(strict_types=1);
 
 const IDDMASK = true;
-const IDDMASK_VERSION = '1.4.0';
-const IDDMASK_SCHEMA = '1.2.0';
+const IDDMASK_VERSION = '1.5.0';
+const IDDMASK_SCHEMA = '1.5.0';
 define('IDDMASK_ROOT', dirname(__DIR__));
 
 foreach (['pdo_mysql', 'sodium', 'curl', 'mbstring'] as $ext) {

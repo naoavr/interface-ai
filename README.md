@@ -1,4 +1,4 @@
-# IDDMask v1.4.0 — plataforma intermediária e confidencial entre utilizadores e IA
+# IDDMask v1.5.0 — plataforma intermediária e confidencial entre utilizadores e IA
 
 Deteta e mascara dados confidenciais antes de qualquer envio à IA. Organiza documentos por projetos e pastas, pesquisa localmente com vetores e reidentifica as respostas só para o dono. É multi-utilizador, com isolamento total entre contas, e cada utilizador pode usar a sua própria chave da API Anthropic.
 
@@ -6,6 +6,7 @@ Deteta e mascara dados confidenciais antes de qualquer envio à IA. Organiza doc
 interface-ai/
 ├── install.sh                     instalação/atualização nativa (sem Docker)
 ├── update.sh                      atualizações a partir das tags do GitHub (corre como root, via systemd)
+├── backup.sh                      cópias de segurança diárias e restauro (corre como root, via systemd)
 ├── config/
 │   ├── nlp.env.example            modelo de /etc/iddmask/nlp.env
 │   ├── nginx-iddmask.conf         site nginx (só local, atrás do túnel Cloudflare)
@@ -28,8 +29,37 @@ interface-ai/
 └── tests/
     ├── e2e/                       teste de ponta a ponta + servidores falsos (Ollama, Anthropic)
     ├── ui/                        teste da interface no browser
-    └── update/                    teste do atualizador (repositório e instalador falsos)
+    ├── update/                    teste do atualizador (repositório e instalador falsos)
+    └── backup/                    teste das cópias de segurança
 ```
+
+## Alterações na v1.5.0
+
+- **Análise em massa pela Batch API** (50% mais barato), em **Projeto › Análise e metadados**.
+  - A IA lê cada documento (só o texto mascarado) e extrai tipo, resumo, partes, datas, prazos e valores.
+  - Os resultados ficam na base de dados e podem ser filtrados por pasta, tipo, intervalo de datas/prazos, valor mínimo e texto, **sem gastar tokens**.
+  - O worker acompanha o lote sozinho e importa os resultados quando termina.
+  - A instrução fica em cache de 1 h e é partilhada por todos os pedidos do lote.
+- **Preços dos modelos** em **Administração › Preços**, pré-preenchidos com a tabela oficial de dezembro de 2026 e editáveis. O custo já entra em «Conta e consumo», incluindo:
+  - o desconto do Batch;
+  - a leitura de cache a 0,05× no Opus 5.5 e no Sonnet 5.5;
+  - o preço mais alto do Haiku 5.5 acima de 100 000 tokens.
+- **Modelo automático**: com o modelo `auto` num projeto, cada conversa nova escolhe o modelo pela pergunta.
+  - Haiku para perguntas diretas, Sonnet no geral, Opus para análise exigente.
+  - A conversa mantém o mesmo modelo até ao fim, para não perder a cache.
+  - A análise em massa tem o seu próprio modelo (Haiku por omissão).
+- **Resumo do histórico**: em conversas longas, as mensagens antigas são resumidas pelo modelo rápido, em blocos, para a cache se manter estável. A IA recebe o resumo e as 12 mensagens mais recentes.
+- **Verificação em dois passos (TOTP)** em **Conta e consumo**:
+  - código QR gerado localmente, sem serviços externos;
+  - 10 códigos de recuperação;
+  - um código já usado não volta a servir;
+  - limite de tentativas;
+  - o administrador pode desligar o 2FA de uma conta (por exemplo, se o utilizador perdeu o telemóvel).
+- **Cópias de segurança diárias** (01h30) em **Administração › Cópias de segurança**.
+  - Incluem a base de dados, os ficheiros (já cifrados) e a configuração **sem a chave-mestra**.
+  - Retenção de 7 diárias + 4 semanais, manifesto com SHA-256 e botão «Fazer cópia agora».
+  - O restauro faz-se no servidor: `backup.sh restore`.
+- Esquema 1.5.0, aplicado automaticamente pela migração `sql/migrations/1.5.0.sql`.
 
 ## Alterações na v1.4.0
 
@@ -169,6 +199,27 @@ Recomendado: uma política **Cloudflare Access** para o subdomínio (por exemplo
 Limites da Cloudflare a ter em conta:
 - O plano Free aceita pedidos até **100 MB**, por isso cada ficheiro tem de ficar abaixo disso (`max_upload_mb` no `app.ini`, por omissão 100).
 - As respostas longas da IA funcionam graças ao keepalive descrito acima.
+
+## Cópias de segurança
+
+As cópias correm todos os dias às 01h30 e também se podem pedir em **Administração › Cópias de segurança**. A configuração está em `/etc/iddmask/backup.conf`:
+
+```bash
+BACKUP_DIR=/var/backups/iddmask   # pode ser um disco ou uma partilha montada (NFS/SMB, ex.: o QNAP)
+KEEP_DAILY=7
+KEEP_WEEKLY=4
+INCLUDE_MASTER_KEY=0              # 1 = incluir o app.ini (NÃO recomendado)
+```
+
+Para restaurar é preciso a cópia **e** o `/etc/iddmask/app.ini` (a chave-mestra), que deve guardar à parte:
+
+```bash
+sudo /opt/iddmask/backup.sh list                                        #   só leitura
+sudo /opt/iddmask/backup.sh run                                         # ✎ faz uma cópia agora
+sudo /opt/iddmask/backup.sh restore /var/backups/iddmask/iddmask-…      # ✎ substitui BD e ficheiros (pede confirmação)
+```
+
+O restauro verifica a integridade (SHA-256), para o worker, repõe a base de dados e os ficheiros (os atuais ficam numa pasta à parte) e volta a arrancar o worker.
 
 ## Atualizações pelo GitHub
 
@@ -364,3 +415,13 @@ Atualizador (11 verificações), sem tocar no sistema. Cria um repositório com 
 ```bash
 tests/update/run.sh
 ```
+
+Funcionalidades da v1.5.0 no browser (23 verificações): análise em massa e filtros, preços, página de cópias, 2FA (QR local, código errado, anti-repetição, códigos de recuperação) e isolamento:
+
+```bash
+FAKE_LOG=/tmp/anthropic.log BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/ui/ui_v15_test.py
+```
+
+Cópias de segurança (8 verificações, sem tocar no sistema): `tests/backup/run.sh`.
+
+O teste de ponta a ponta (`tests/e2e/run.sh`) tem agora 33 verificações, incluindo análise em massa, modelo automático e resumo do histórico. Precisa de `[app] batch_poll_delay = 0` no `app.ini` de teste.
