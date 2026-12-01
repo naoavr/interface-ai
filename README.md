@@ -1,4 +1,4 @@
-# IDDMask v1.6.0 — plataforma intermediária e confidencial entre utilizadores e IA
+# IDDMask v1.6.1 — plataforma intermediária e confidencial entre utilizadores e IA
 
 Deteta e mascara dados confidenciais antes de qualquer envio à IA. Organiza documentos por projetos e pastas, pesquisa localmente com vetores e reidentifica as respostas só para o dono. É multi-utilizador, com isolamento total entre contas, e cada utilizador pode usar a sua própria chave da API Anthropic.
 
@@ -34,6 +34,11 @@ interface-ai/
     ├── backup/                    teste das cópias de segurança
     └── rotate/                    teste da rotação da chave-mestra
 ```
+
+## Alterações na v1.6.1
+
+- Correção: com o nginx, a página aparecia sem estilos, porque `/assets/app.css`, `app.js` e o ícone davam 404. O nginx (`www-data`) não conseguia ler `/var/www/iddmask`, que tinha permissões 0750. O instalador passa a deixar a raiz com 0751 (atravessável, mas não listável) e `assets/` legível. `lib/`, `views/`, `cli/` e o `index.php` continuam fechados.
+- O teste final do instalador verifica agora que `/assets/app.css` responde 200.
 
 ## Alterações na v1.6.0
 

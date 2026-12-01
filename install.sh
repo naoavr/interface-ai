@@ -21,7 +21,7 @@
 # =====================================================================
 set -euo pipefail
 
-IDD_VERSION="1.6.0"
+IDD_VERSION="1.6.1"
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 APP_USER="iddmask"
@@ -313,6 +313,11 @@ rsync -a --delete "${SRC_DIR}/sql/" "${SQL_DIR}/"
 chown -R root:"$APP_USER" "$APP_WEB" "$SQL_DIR"
 find "$APP_WEB" "$SQL_DIR" -type d -exec chmod 0750 {} +
 find "$APP_WEB" "$SQL_DIR" -type f -exec chmod 0640 {} +
+# o nginx (www-data) só precisa de ler /assets: atravessa a raiz (0751, sem listar) e lê os estáticos.
+# lib/, views/, cli/ e index.php continuam só para root e iddmask.
+chmod 0751 "$APP_WEB"
+find "${APP_WEB}/assets" -type d -exec chmod 0755 {} +
+find "${APP_WEB}/assets" -type f -exec chmod 0644 {} +
 install -d -m 0700 -o "$APP_USER" -g "$APP_USER" "$DATA_DIR" "$STORAGE_DIR"
 c_ok "Aplicação em ${APP_WEB}"
 
@@ -570,6 +575,8 @@ if [ "$RUN_TESTS" -eq 1 ]; then
   fi
   CODE=$(curl -s -o /dev/null -w '%{http_code}' "${WEB_URL}/login" || true)
   [ "$CODE" = "200" ] && c_ok "Interface web responde" || { c_warn "Interface web: HTTP ${CODE} (ver /var/log/iddmask/php-error.log)"; FAIL=1; }
+  CODE=$(curl -s -o /dev/null -w '%{http_code}' "${WEB_URL}/assets/app.css" || true)
+  [ "$CODE" = "200" ] && c_ok "Estilos e scripts servidos (/assets)" || { c_warn "/assets/app.css: HTTP ${CODE} (permissões de ${APP_WEB}/assets?)"; FAIL=1; }
   CODE=$(curl -s -o /dev/null -w '%{http_code}' "${WEB_URL}/lib/Config.php" || true)
   [ "$CODE" = "404" ] && c_ok "Código interno não exposto" || { c_warn "/lib/ acessível (HTTP ${CODE})"; FAIL=1; }
   if [ "$FAIL" -ne 0 ]; then
