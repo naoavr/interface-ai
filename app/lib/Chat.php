@@ -51,7 +51,7 @@ TXT;
     }
 
     /**
-     * @param array{conversation_id?:int, folder_id?:int, recursive?:bool, document_ids?:int[], model?:string, max_tokens?:int, no_cache?:bool} $opt
+     * @param array{conversation_id?:int, folder_id?:int, recursive?:bool, document_ids?:int[], model?:string, max_tokens?:int, no_cache?:bool, tick?:callable} $opt
      */
     public function ask(int $projectId, string $question, array $opt = []): array
     {
@@ -172,7 +172,7 @@ TXT;
         } else {
             $key = $this->app->users()->resolveApiKey($this->ws->userId);
             $keySource = $key['source'];
-            $res = $this->app->anthropic()->messages($key['key'], $payload);
+            $res = $this->app->anthropic()->messages($key['key'], $payload, $opt['tick'] ?? null);
             sodium_memzero($key['key']);
             $answerMasked = '';
             foreach ($res['content'] ?? [] as $block) {
@@ -288,7 +288,7 @@ TXT;
         );
     }
 
-    private function sources(int $projectId, array $src): array
+    public function sources(int $projectId, array $src): array
     {
         $out = [];
         if (!empty($src['chunks'])) {

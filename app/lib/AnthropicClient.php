@@ -41,12 +41,13 @@ final class AnthropicClient
         throw new UserError("Não foi possível validar a chave agora (HTTP {$status}). Tente novamente.");
     }
 
-    public function messages(string $apiKey, array $payload): array
+    /** @param callable|null $tick chamado periodicamente enquanto se espera (keepalive) */
+    public function messages(string $apiKey, array $payload, ?callable $tick = null): array
     {
         $attempt = 0;
         while (true) {
             $attempt++;
-            [$status, $body] = $this->request('POST', '/v1/messages', $apiKey, $payload, $this->timeout);
+            [$status, $body] = $this->request('POST', '/v1/messages', $apiKey, $payload, $this->timeout, $tick);
             if ($status === 200) {
                 $json = json_decode($body, true);
                 if (!is_array($json)) {
@@ -75,7 +76,7 @@ final class AnthropicClient
     }
 
     /** @return array{0:int,1:string} */
-    private function request(string $method, string $path, string $apiKey, ?array $payload, int $timeout): array
+    private function request(string $method, string $path, string $apiKey, ?array $payload, int $timeout, ?callable $tick = null): array
     {
         $ch = curl_init($this->baseUrl . $path);
         $headers = [
@@ -90,6 +91,13 @@ final class AnthropicClient
             CURLOPT_TIMEOUT => $timeout,
             CURLOPT_CONNECTTIMEOUT => 15,
         ]);
+        if ($tick !== null) {
+            curl_setopt($ch, CURLOPT_NOPROGRESS, false);
+            curl_setopt($ch, CURLOPT_XFERINFOFUNCTION, static function () use ($tick) {
+                $tick();
+                return 0;
+            });
+        }
         if ($payload !== null) {
             curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
         }

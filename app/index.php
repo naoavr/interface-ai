@@ -1,0 +1,88 @@
+<?php
+/**
+ * IDDMask v1.3.0 — ponto de entrada web (raiz do projeto)
+ * O nginx encaminha para aqui tudo o que não é ficheiro de /assets.
+ */
+declare(strict_types=1);
+
+require __DIR__ . '/lib/bootstrap.php';
+
+use IDDMask\App;
+use IDDMask\NotFound;
+use IDDMask\Web\Http;
+use IDDMask\Web\Pages;
+
+Http::securityHeaders();
+
+try {
+    $app = App::boot();
+} catch (\Throwable $e) {
+    error_log('IDDMask arranque: ' . $e->getMessage());
+    http_response_code(503);
+    echo 'Serviço indisponível.';
+    exit;
+}
+
+Http::startSession($app);
+$pages = new Pages($app);
+
+$method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+$path = rtrim(parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/', '/') ?: '/';
+
+$routes = [
+    ['GET',  '#^/login$#',                    fn() => $pages->loginForm()],
+    ['POST', '#^/login$#',                    fn() => $pages->loginPost()],
+    ['POST', '#^/logout$#',                   fn() => $pages->logout()],
+    ['GET',  '#^/$#',                         fn() => $pages->home()],
+    ['POST', '#^/projects$#',                 fn() => $pages->projectCreate()],
+    ['GET',  '#^/p/(\d+)$#',                  fn($id) => $pages->project((int) $id)],
+    ['GET',  '#^/p/(\d+)/status$#',           fn($id) => $pages->projectStatus((int) $id)],
+    ['POST', '#^/p/(\d+)/upload$#',           fn($id) => $pages->upload((int) $id)],
+    ['POST', '#^/p/(\d+)/folder$#',           fn($id) => $pages->folderCreate((int) $id)],
+    ['GET',  '#^/p/(\d+)/settings$#',         fn($id) => $pages->projectSettings((int) $id)],
+    ['POST', '#^/p/(\d+)/settings$#',         fn($id) => $pages->projectSettingsPost((int) $id)],
+    ['POST', '#^/p/(\d+)/delete$#',           fn($id) => $pages->projectDelete((int) $id)],
+    ['GET',  '#^/p/(\d+)/chat$#',             fn($id) => $pages->chat((int) $id)],
+    ['POST', '#^/p/(\d+)/ask$#',              fn($id) => $pages->ask((int) $id)],
+    ['POST', '#^/c/(\d+)/delete$#',           fn($id) => $pages->conversationDelete((int) $id)],
+    ['GET',  '#^/d/(\d+)/review$#',           fn($id) => $pages->review((int) $id)],
+    ['POST', '#^/d/(\d+)/review$#',           fn($id) => $pages->reviewPost((int) $id)],
+    ['POST', '#^/d/(\d+)/delete$#',           fn($id) => $pages->documentDelete((int) $id)],
+    ['POST', '#^/d/(\d+)/retry$#',            fn($id) => $pages->documentRetry((int) $id)],
+    ['GET',  '#^/d/(\d+)/download$#',         fn($id) => $pages->download((int) $id)],
+    ['GET',  '#^/account$#',                  fn() => $pages->account()],
+    ['POST', '#^/account/key$#',              fn() => $pages->accountKey()],
+    ['POST', '#^/account/password$#',         fn() => $pages->accountPassword()],
+    ['GET',  '#^/rules$#',                    fn() => $pages->rules()],
+    ['POST', '#^/rules$#',                    fn() => $pages->ruleAdd()],
+    ['POST', '#^/rules/(\d+)/delete$#',       fn($id) => $pages->ruleDelete((int) $id)],
+    ['GET',  '#^/admin$#',                    fn() => $pages->admin()],
+    ['POST', '#^/admin/users$#',              fn() => $pages->adminUserCreate()],
+    ['POST', '#^/admin/users/(\d+)/(toggle|platform|password|delete)$#', fn($id, $a) => $pages->adminUserAction((int) $id, $a)],
+];
+
+try {
+    foreach ($routes as [$m, $re, $handler]) {
+        if (preg_match($re, $path, $mm)) {
+            if ($m !== $method) {
+                continue;
+            }
+            $handler(...array_slice($mm, 1));
+            exit;
+        }
+    }
+    throw new NotFound('Página');
+} catch (NotFound $e) {
+    if (Http::wantsJson()) {
+        Http::json(['error' => $e->getMessage()], 404);
+    }
+    Http::render($app, 'error', ['title' => 'Não encontrado', 'message' => $e->getMessage(),
+        'layout' => Http::user($app) ? 'layout' : 'layout_bare'], 404);
+} catch (\Throwable $e) {
+    error_log('IDDMask: ' . get_class($e) . ': ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine());
+    if (Http::wantsJson()) {
+        Http::json(['error' => 'Erro interno.'], 500);
+    }
+    Http::render($app, 'error', ['title' => 'Erro', 'message' => 'Ocorreu um erro interno. Tente novamente.',
+        'layout' => Http::user($app) ? 'layout' : 'layout_bare'], 500);
+}

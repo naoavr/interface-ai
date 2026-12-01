@@ -1,0 +1,554 @@
+<?php
+/**
+ * IDDMask v1.3.0 — controladores das páginas
+ * Todas as ações sobre dados passam pela Workspace do utilizador autenticado.
+ */
+declare(strict_types=1);
+
+namespace IDDMask\Web;
+
+defined('IDDMASK') || exit;
+
+use IDDMask\App;
+use IDDMask\NotFound;
+use IDDMask\Storage;
+use IDDMask\Text;
+use IDDMask\UserError;
+use IDDMask\Workspace;
+
+final class Pages
+{
+    private App $app;
+
+    public function __construct(App $app)
+    {
+        $this->app = $app;
+    }
+
+    private function ws(): Workspace
+    {
+        $u = Http::requireUser($this->app);
+        return $this->app->workspace($u['id']);
+    }
+
+    /** Executa uma ação de formulário: CSRF, erros amigáveis e redirecionamento. */
+    private function action(callable $fn, string $back): void
+    {
+        Http::checkCsrf();
+        try {
+            $msg = $fn();
+            if (is_string($msg) && $msg !== '') {
+                Http::flash('ok', $msg);
+            }
+        } catch (UserError $e) {
+            Http::flash('error', $e->getMessage());
+        }
+        Http::redirect($back);
+    }
+
+    // ==================================================================
+    // Autenticação
+    // ==================================================================
+    public function loginForm(): void
+    {
+        if (Http::user($this->app)) {
+            Http::redirect('/');
+        }
+        Http::render($this->app, 'login', ['layout' => 'layout_bare', 'title' => 'Entrar']);
+    }
+
+    public function loginPost(): void
+    {
+        Http::checkCsrf();
+        $email = Http::str('email');
+        if (Http::loginBlocked($this->app, $email)) {
+            Http::flash('error', 'Demasiadas tentativas. Aguarde 15 minutos.');
+            Http::redirect('/login');
+        }
+        $uid = $this->app->users()->authenticate($email, (string) ($_POST['password'] ?? ''));
+        if ($uid === null) {
+            usleep(random_int(200000, 500000));
+            Http::flash('error', 'Email ou palavra-passe incorretos.');
+            Http::redirect('/login');
+        }
+        Http::login($uid);
+        Http::redirect('/');
+    }
+
+    public function logout(): void
+    {
+        Http::checkCsrf();
+        Http::logout();
+        Http::redirect('/login');
+    }
+
+    // ==================================================================
+    // Projetos
+    // ==================================================================
+    public function home(): void
+    {
+        $ws = $this->ws();
+        Http::render($this->app, 'projects', ['title' => 'Projetos', 'projects' => $ws->projects()]);
+    }
+
+    public function projectCreate(): void
+    {
+        $ws = $this->ws();
+        Http::checkCsrf();
+        try {
+            $id = $ws->createProject(Http::str('name'), [
+                'description' => Http::str('description') ?: null,
+                'instructions' => Http::str('instructions') ?: null,
+                'review_required' => isset($_POST['review_required']),
+            ]);
+            Http::redirect("/p/{$id}");
+        } catch (UserError $e) {
+            Http::flash('error', $e->getMessage());
+            Http::redirect('/');
+        }
+    }
+
+    public function project(int $pid): void
+    {
+        $ws = $this->ws();
+        $project = $ws->project($pid);
+        $folderId = isset($_GET['f']) && is_numeric($_GET['f']) ? (int) $_GET['f'] : null;
+        $folder = $folderId ? $ws->folder($pid, $folderId) : null;
+        Http::render($this->app, 'project', [
+            'title' => $project['name'],
+            'project' => $project,
+            'projects' => $ws->projects(),
+            'folders' => $ws->folders($pid),
+            'folder' => $folder,
+            'folderId' => $folderId,
+            'documents' => $ws->documents($pid, $folderId, $folderId !== 0),
+            'stats' => $ws->projectStats($pid),
+            'maxMb' => $this->app->config->int('app', 'max_upload_mb', 100),
+        ]);
+    }
+
+    public function projectStatus(int $pid): void
+    {
+        $ws = $this->ws();
+        $docs = [];
+        foreach ($ws->documents($pid) as $d) {
+            $docs[] = ['id' => (int) $d['id'], 'status' => $d['status'], 'error' => $d['error_msg'], 'entities' => (int) $d['entities'],
+                       'pages' => (int) $d['page_count']];
+        }
+        Http::json(['documents' => $docs]);
+    }
+
+    public function upload(int $pid): void
+    {
+        $ws = $this->ws();
+        Http::checkCsrf();
+        session_write_close();
+        $f = $_FILES['file'] ?? null;
+        if (!$f || !is_array($f) || ($f['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+            $code = is_array($f) ? (int) $f['error'] : UPLOAD_ERR_NO_FILE;
+            $msg = in_array($code, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true) ? 'Ficheiro demasiado grande.' : 'Falha no envio do ficheiro.';
+            Http::json(['error' => $msg], 400);
+        }
+        try {
+            $rel = Text::cleanPath(Http::str('path'));            // ex.: "Contratos/2026/contrato.pdf"
+            $base = Text::cleanPath(Http::str('base'));           // pasta onde o utilizador está
+            $dir = $rel !== '' && str_contains($rel, '/') ? dirname($rel) : '';
+            $folderPath = trim($base . '/' . $dir, '/');
+            $name = $rel !== '' ? basename($rel) : (string) $f['name'];
+            $r = $ws->addDocument($pid, (string) $f['tmp_name'], $name, $folderPath);
+            Http::json(['id' => $r['id'], 'duplicate' => $r['duplicate'], 'name' => $name, 'folder' => $folderPath]);
+        } catch (UserError | NotFound $e) {
+            Http::json(['error' => $e->getMessage()], 400);
+        }
+    }
+
+    public function folderCreate(int $pid): void
+    {
+        $ws = $this->ws();
+        $this->action(function () use ($ws, $pid) {
+            $parent = Http::int('parent');
+            $base = $parent ? $ws->folder($pid, $parent)['path'] : '';
+            $name = Text::cleanPath(Http::str('name'));
+            if ($name === '') {
+                throw new UserError('Indique o nome da pasta.');
+            }
+            $id = $ws->ensureFolder($pid, trim($base . '/' . $name, '/'));
+            Http::redirect("/p/{$pid}?f={$id}");
+        }, "/p/{$pid}");
+    }
+
+    public function projectSettings(int $pid): void
+    {
+        $ws = $this->ws();
+        $project = $ws->project($pid);
+        Http::render($this->app, 'project_settings', [
+            'title' => 'Definições · ' . $project['name'], 'project' => $project, 'projects' => $ws->projects(),
+            'types' => $project['mask_types'] ? json_decode((string) $project['mask_types'], true) : null,
+        ]);
+    }
+
+    public function projectSettingsPost(int $pid): void
+    {
+        $ws = $this->ws();
+        $this->action(function () use ($ws, $pid) {
+            $types = array_values(array_intersect(Text::TYPES, (array) ($_POST['types'] ?? [])));
+            $ws->updateProject($pid, [
+                'name' => Http::str('name') ?: $ws->project($pid)['name'],
+                'description' => Http::str('description') ?: null,
+                'instructions' => Http::str('instructions') ?: null,
+                'default_model' => Http::str('default_model') ?: 'claude-sonnet-5-5',
+                'review_required' => isset($_POST['review_required']),
+                'cache_ttl' => Http::str('cache_ttl'),
+                'full_doc_words' => Http::int('full_doc_words', 30000),
+                'mask_types' => $types ?: null,
+            ]);
+            return 'Definições guardadas.';
+        }, "/p/{$pid}/settings");
+    }
+
+    public function projectDelete(int $pid): void
+    {
+        $ws = $this->ws();
+        $p = $ws->project($pid);
+        $this->action(function () use ($ws, $pid, $p) {
+            if (Http::str('confirm') !== $p['name']) {
+                throw new UserError('Para apagar, escreva o nome exato do projeto.');
+            }
+            $ws->deleteProject($pid);
+            Http::flash('ok', 'Projeto apagado.');
+            Http::redirect('/');
+        }, "/p/{$pid}/settings");
+    }
+
+    // ==================================================================
+    // Documentos
+    // ==================================================================
+    public function review(int $did): void
+    {
+        $ws = $this->ws();
+        $doc = $ws->document($did);
+        if ($doc['status'] !== 'review') {
+            Http::flash('info', 'Este documento não está em revisão.');
+            Http::redirect('/p/' . $doc['project_id']);
+        }
+        $data = $ws->reviewData($did);
+        $project = $ws->project((int) $doc['project_id']);
+        $folder = (int) $doc['folder_id'] ? $ws->folder((int) $doc['project_id'], (int) $doc['folder_id']) : null;
+        Http::render($this->app, 'review', [
+            'title' => 'Revisão · ' . $doc['original_name'], 'doc' => $doc, 'data' => $data,
+            'project' => $project, 'folder' => $folder,
+        ]);
+    }
+
+    public function reviewPost(int $did): void
+    {
+        $ws = $this->ws();
+        $doc = $ws->document($did);
+        $this->action(function () use ($ws, $did, $doc) {
+            $data = $ws->reviewData($did);
+            $keep = array_flip(array_map('intval', (array) ($_POST['keep'] ?? [])));
+            $exclude = [];
+            foreach ($data['entities'] as $e) {
+                if (!isset($keep[$e['id']])) {
+                    $exclude[] = (int) $e['id'];
+                }
+            }
+            $add = [];
+            $terms = (array) ($_POST['add_term'] ?? []);
+            $tps = (array) ($_POST['add_type'] ?? []);
+            foreach ($terms as $i => $t) {
+                if (is_string($t) && trim($t) !== '') {
+                    $add[] = ['term' => trim($t), 'type' => is_string($tps[$i] ?? null) ? $tps[$i] : 'TERMO'];
+                }
+            }
+            $ws->confirmReview($did, $exclude, $add, isset($_POST['save_rules']));
+            Http::flash('ok', 'Revisão confirmada. O documento vai ser mascarado e indexado.');
+            Http::redirect('/p/' . $doc['project_id']);
+        }, "/d/{$did}/review");
+    }
+
+    public function documentDelete(int $did): void
+    {
+        $ws = $this->ws();
+        $doc = $ws->document($did);
+        $this->action(function () use ($ws, $did) {
+            $ws->deleteDocument($did);
+            return 'Documento apagado.';
+        }, '/p/' . $doc['project_id'] . ($doc['folder_id'] ? '?f=' . $doc['folder_id'] : ''));
+    }
+
+    public function documentRetry(int $did): void
+    {
+        $ws = $this->ws();
+        $doc = $ws->document($did);
+        $this->action(function () use ($ws, $did) {
+            $ws->reprocessDocument($did);
+            return 'O documento voltou à fila.';
+        }, '/p/' . $doc['project_id']);
+    }
+
+    public function download(int $did): void
+    {
+        $ws = $this->ws();
+        $doc = $ws->document($did);
+        $tmp = $ws->decryptOriginal($did);
+        session_write_close();
+        $name = $doc['original_name'];
+        $ascii = preg_replace('/[^A-Za-z0-9._-]+/', '_', $name) ?: 'documento';
+        header('Content-Type: ' . ($doc['mime'] ?: 'application/octet-stream'));
+        header('Content-Length: ' . filesize($tmp));
+        header("Content-Disposition: attachment; filename=\"{$ascii}\"; filename*=UTF-8''" . rawurlencode($name));
+        header('Cache-Control: no-store');
+        readfile($tmp);
+        @unlink($tmp);
+        exit;
+    }
+
+    // ==================================================================
+    // Conversa
+    // ==================================================================
+    public function chat(int $pid): void
+    {
+        $ws = $this->ws();
+        $project = $ws->project($pid);
+        $conversations = $ws->conversations($pid);
+        $cid = Http::int('c');
+        $conv = null;
+        $messages = [];
+        if ($cid) {
+            $conv = $ws->conversation($cid);
+            if ((int) $conv['project_id'] !== $pid) {
+                throw new NotFound('Conversa');
+            }
+            $messages = $ws->messages($cid);
+            $chat = $ws->chat();
+            foreach ($messages as &$m) {
+                $m['sources'] = $m['role'] === 'assistant' && $m['source_chunks']
+                    ? $chat->sources($pid, (array) json_decode((string) $m['source_chunks'], true)) : [];
+            }
+            unset($m);
+        }
+        $masker = $ws->masker($pid);
+        foreach ($conversations as &$c) {
+            $c['title_real'] = $masker->unmask((string) $c['title'], false);
+        }
+        unset($c);
+        $last = null;
+        foreach (array_reverse($messages) as $m) {
+            if ($m['role'] === 'assistant') {
+                $last = $m;
+                break;
+            }
+        }
+        $lastUsage = $last ? $this->app->db->one(
+            'SELECT model, key_source, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, from_local_cache, cost_usd
+             FROM api_usage WHERE conversation_id = ? AND user_id = ? ORDER BY id DESC LIMIT 1', [$cid, $ws->userId]
+        ) : null;
+        $scope = $conv && $conv['scope'] ? json_decode((string) $conv['scope'], true) : null;
+        Http::render($this->app, 'chat', [
+            'title' => 'Conversa · ' . $project['name'], 'project' => $project, 'projects' => $ws->projects(),
+            'conversations' => $conversations, 'conv' => $conv, 'messages' => $messages,
+            'folders' => $ws->folders($pid), 'scope' => $scope, 'lastUsage' => $lastUsage,
+            'readyDocs' => (int) $this->app->db->value("SELECT COUNT(*) FROM documents WHERE project_id = ? AND status = 'ready'", [$pid]),
+        ]);
+    }
+
+    /**
+     * Pergunta à IA. A resposta só chega quando a API termina, o que pode
+     * passar dos 100 s em que a Cloudflare corta ligações sem resposta.
+     * Por isso envia-se logo um espaço e depois um a cada 10 s (keepalive);
+     * o JSON final vem no fim (JSON.parse ignora os espaços iniciais).
+     */
+    public function ask(int $pid): void
+    {
+        $ws = $this->ws();
+        Http::checkCsrf();
+        $ws->project($pid);
+        session_write_close();
+        set_time_limit(900);
+        ignore_user_abort(true);
+
+        header('Content-Type: application/json; charset=utf-8');
+        header('Cache-Control: no-store');
+        header('X-Accel-Buffering: no');
+        while (ob_get_level() > 0) {
+            ob_end_flush();
+        }
+        echo ' ';
+        flush();
+        $last = time();
+        $tick = static function () use (&$last) {
+            if (time() - $last >= 10) {
+                echo ' ';
+                flush();
+                $last = time();
+            }
+        };
+
+        $opt = ['tick' => $tick];
+        if (Http::int('conversation_id')) {
+            $opt['conversation_id'] = Http::int('conversation_id');
+        } else {
+            $f = Http::str('folder_id');
+            if ($f !== '' && is_numeric($f)) {
+                $opt['folder_id'] = (int) $f;
+            }
+        }
+        try {
+            $r = $ws->chat()->ask($pid, Http::str('question'), $opt);
+            echo json_encode([
+                'conversation_id' => $r['conversation_id'],
+                'answer_html' => View::answer($r['answer']),
+                'answer_masked' => $r['answer_masked'],
+                'question_masked' => $r['question_masked'],
+                'mode' => $r['mode'],
+                'sources' => $r['sources'],
+                'from_local_cache' => $r['from_local_cache'],
+                'key_source' => $r['key_source'],
+                'usage' => $r['usage'],
+                'cost_usd' => $r['cost_usd'],
+            ], JSON_UNESCAPED_UNICODE);
+        } catch (UserError | NotFound $e) {
+            echo json_encode(['error' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
+        } catch (\Throwable $e) {
+            error_log('IDDMask ask: ' . $e->getMessage());
+            echo json_encode(['error' => 'Erro interno ao contactar a IA. Tente novamente.'], JSON_UNESCAPED_UNICODE);
+        }
+        exit;
+    }
+
+    public function conversationDelete(int $cid): void
+    {
+        $ws = $this->ws();
+        $c = $ws->conversation($cid);
+        $this->action(function () use ($ws, $cid) {
+            $ws->deleteConversation($cid);
+            return 'Conversa apagada.';
+        }, '/p/' . $c['project_id'] . '/chat');
+    }
+
+    // ==================================================================
+    // Conta
+    // ==================================================================
+    public function account(): void
+    {
+        $ws = $this->ws();
+        $user = $this->app->users()->get($ws->userId);
+        Http::render($this->app, 'account', [
+            'title' => 'Conta', 'user' => $user, 'usage' => $ws->usage(),
+            'platformAvailable' => $this->app->config->str('anthropic', 'platform_key') !== '',
+            'projectNames' => array_column($ws->projects(true), 'name', 'id'),
+        ]);
+    }
+
+    public function accountKey(): void
+    {
+        $ws = $this->ws();
+        $this->action(function () use ($ws) {
+            if (isset($_POST['remove'])) {
+                $this->app->users()->removeApiKey($ws->userId);
+                return 'Chave removida.';
+            }
+            $this->app->users()->setApiKey($ws->userId, (string) ($_POST['api_key'] ?? ''));
+            return 'Chave validada e guardada (cifrada).';
+        }, '/account');
+    }
+
+    public function accountPassword(): void
+    {
+        $ws = $this->ws();
+        $this->action(function () use ($ws) {
+            $u = $this->app->users()->get($ws->userId);
+            if ($this->app->users()->authenticate($u['email'], (string) ($_POST['current'] ?? '')) === null) {
+                throw new UserError('A palavra-passe atual está incorreta.');
+            }
+            if (($_POST['new'] ?? '') !== ($_POST['confirm'] ?? '')) {
+                throw new UserError('As palavras-passe novas não coincidem.');
+            }
+            $this->app->users()->setPassword($ws->userId, (string) $_POST['new']);
+            return 'Palavra-passe alterada.';
+        }, '/account');
+    }
+
+    // ==================================================================
+    // Regras
+    // ==================================================================
+    public function rules(): void
+    {
+        $ws = $this->ws();
+        Http::render($this->app, 'rules', [
+            'title' => 'Regras de mascaramento', 'rules' => $ws->rules(),
+            'projectNames' => array_column($ws->projects(true), 'name', 'id'),
+        ]);
+    }
+
+    public function ruleAdd(): void
+    {
+        $ws = $this->ws();
+        $this->action(function () use ($ws) {
+            $ws->addRule(Http::str('rule_type'), Http::str('term'), Http::str('entity_type') ?: null, Http::int('project_id'));
+            return 'Regra guardada.';
+        }, '/rules');
+    }
+
+    public function ruleDelete(int $rid): void
+    {
+        $ws = $this->ws();
+        $this->action(function () use ($ws, $rid) {
+            $ws->deleteRule($rid);
+            return 'Regra apagada.';
+        }, '/rules');
+    }
+
+    // ==================================================================
+    // Administração (só contas — sem acesso ao conteúdo de ninguém)
+    // ==================================================================
+    public function admin(): void
+    {
+        Http::requireAdmin($this->app);
+        Http::render($this->app, 'admin', [
+            'title' => 'Administração', 'users' => $this->app->users()->list(),
+            'platformAvailable' => $this->app->config->str('anthropic', 'platform_key') !== '',
+        ]);
+    }
+
+    public function adminUserCreate(): void
+    {
+        Http::requireAdmin($this->app);
+        $this->action(function () {
+            $this->app->users()->create(Http::str('email'), Http::str('name'), (string) ($_POST['password'] ?? ''),
+                Http::str('role') === 'admin' ? 'admin' : 'user', isset($_POST['allow_platform_key']));
+            return 'Conta criada. Envie a palavra-passe ao utilizador por um canal seguro.';
+        }, '/admin');
+    }
+
+    public function adminUserAction(int $uid, string $what): void
+    {
+        $me = Http::requireAdmin($this->app);
+        $this->action(function () use ($uid, $what, $me) {
+            $users = $this->app->users();
+            $u = $users->get($uid);
+            if ($uid === $me['id'] && in_array($what, ['toggle', 'delete'], true)) {
+                throw new UserError('Não pode desativar nem apagar a sua própria conta.');
+            }
+            switch ($what) {
+                case 'toggle':
+                    $users->setActive($uid, !(int) $u['active']);
+                    return (int) $u['active'] ? 'Conta desativada.' : 'Conta ativada.';
+                case 'platform':
+                    $users->setAllowPlatformKey($uid, !(int) $u['allow_platform_key']);
+                    return 'Autorização da chave da plataforma alterada.';
+                case 'password':
+                    $users->setPassword($uid, (string) ($_POST['password'] ?? ''));
+                    return 'Palavra-passe redefinida.';
+                case 'delete':
+                    if (Http::str('confirm') !== $u['email']) {
+                        throw new UserError('Para apagar, escreva o email exato da conta.');
+                    }
+                    $users->delete($uid);
+                    return 'Conta e todos os dados dela apagados.';
+            }
+            throw new NotFound('Ação');
+        }, '/admin');
+    }
+}

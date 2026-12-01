@@ -1,23 +1,49 @@
-# IDDMask v1.2.0 — plataforma intermediária e confidencial entre utilizadores e IA
+# IDDMask v1.3.0 — plataforma intermediária e confidencial entre utilizadores e IA
 
 Deteta e mascara dados confidenciais antes de qualquer envio à IA. Organiza documentos por projetos e pastas, pesquisa localmente com vetores e reidentifica as respostas só para o dono. É multi-utilizador, com isolamento total entre contas, e cada utilizador pode usar a sua própria chave da API Anthropic.
 
 ```
 interface-ai/
 ├── install.sh                     instalação/atualização nativa (sem Docker)
-├── config/nlp.env.example         modelo de /etc/iddmask/nlp.env
+├── config/
+│   ├── nlp.env.example            modelo de /etc/iddmask/nlp.env
+│   ├── nginx-iddmask.conf         site nginx (só local, atrás do túnel Cloudflare)
+│   └── php-fpm-iddmask.conf       pool PHP-FPM dedicado (utilizador iddmask)
 ├── systemd/
 │   ├── iddmask-nlp.service        serviço NLP (Python)
 │   └── iddmask-worker.service     fila de trabalho (PHP)
 ├── sql/
 │   ├── schema.sql                 esquema completo (MariaDB 11.7+)
 │   └── migrations/1.2.0.sql       atualização de instalações 1.0/1.1
-├── app/                           aplicação PHP (sem frameworks) -> /var/www/iddmask
-│   ├── lib/                       núcleo (classes)
+├── app/                           aplicação PHP (sem frameworks) -> /var/www/iddmask (raiz web)
+│   ├── index.php                  ponto de entrada web
+│   ├── assets/                    CSS, JS e ícone (sem recursos externos)
+│   ├── views/                     páginas
+│   ├── lib/                       núcleo (classes) e lib/Web (sessão, páginas)
 │   └── cli/iddmask.php            linha de comandos
 ├── nlp-service/                   API interna em Python (extração, OCR, deteção, blocos, embeddings)
 └── tests/e2e/                     teste de ponta a ponta + servidores falsos (Ollama, Anthropic)
 ```
+
+## Alterações na v1.3.0
+
+- **Interface web** em largura total, servida a partir da raiz do projeto (`/var/www/iddmask`, sem `public/`). Inclui:
+  - login e projetos;
+  - envio de ficheiros e de **pastas inteiras** com subpastas (arrastar ou escolher);
+  - revisão das entidades (clicar num destaque liga ou desliga; termos manuais);
+  - conversa com âmbito por pasta, com o painel «O que foi enviado à IA»;
+  - regras, conta (chave Anthropic, palavra-passe, consumo) e administração de contas.
+- **nginx + PHP-FPM** instalados pelo `install.sh`:
+  - pool dedicado a correr como `iddmask`;
+  - o nginx só escuta em `127.0.0.1:8080` por omissão e serve apenas `/assets` e o `index.php`.
+- **Túnel Cloudflare**: `--cloudflare-token` instala o `cloudflared` como serviço. O IP real do visitante vem de `CF-Connecting-IP`, aceite só de quem encaminha o túnel.
+- **Respostas longas da IA**: a Cloudflare corta pedidos sem resposta ao fim de 100 s. O pedido envia um espaço logo no início e outro a cada 10 s enquanto a IA responde (testado com 25 s de espera).
+- **Segurança web**:
+  - sessões `__Host-` com `HttpOnly`/`Secure`/`SameSite=Lax`, que expiram após 2 h sem uso e 12 h após o login;
+  - CSRF em todos os formulários;
+  - limite de tentativas de login (10 por IP / 5 por email em 15 min);
+  - CSP estrita sem scripts nem estilos inline, `X-Frame-Options: DENY`.
+- O esquema da base de dados não mudou (continua 1.2.0) e o serviço NLP também não.
 
 ## Alterações na v1.2.0
 
@@ -100,9 +126,31 @@ Opções: `--no-mariadb` (BD noutra máquina; preencher `[db]` no `app.ini`), `-
 
 Para **atualizar**, basta `git pull && sudo ./install.sh`. Configuração, chaves e dados mantêm-se, e o esquema é migrado automaticamente.
 
+## Acesso pelo túnel Cloudflare
+
+1. Em **Cloudflare Zero Trust → Networks → Tunnels**, crie um túnel (tipo *Cloudflared*) e copie o token.
+2. Na VM, instale ou atualize com o token. Este comando **altera** o sistema: instala o cloudflared como serviço.
+   ```bash
+   sudo ./install.sh --cloudflare-token <token>
+   ```
+3. No túnel, em **Public hostname**, crie o subdomínio (por exemplo `ia.naoavr.top`) com *Service* `HTTP` → `localhost:8080`.
+4. Crie o primeiro administrador. Este comando **altera** dados: cria a conta e pede a palavra-passe.
+   ```bash
+   sudo runuser -u iddmask -- env IDDMASK_CONFIG=/etc/iddmask/app.ini php /var/www/iddmask/cli/iddmask.php user:add <email> "<nome>" --admin
+   ```
+   Depois, entre pelo browser e crie as outras contas em **Administração**.
+
+Se o `cloudflared` correr **noutra máquina** da rede (por exemplo, um LXC com vários túneis), instale com `--web-listen <IP-da-VM>:8080 --trust-proxy <IP-do-cloudflared>` e aponte o *Service* para `http://<IP-da-VM>:8080`. Nesse caso, restrinja a porta 8080 na firewall do Proxmox para aceitar apenas o IP do cloudflared.
+
+Recomendado: uma política **Cloudflare Access** para o subdomínio (por exemplo, código por email só para os vossos endereços). Fica como segunda camada antes do login da plataforma.
+
+Limites da Cloudflare a ter em conta:
+- O plano Free aceita pedidos até **100 MB**, por isso cada ficheiro tem de ficar abaixo disso (`max_upload_mb` no `app.ini`, por omissão 100).
+- As respostas longas da IA funcionam graças ao keepalive descrito acima.
+
 ## Linha de comandos
 
-Neste passo ainda não há interface web; ela entra no passo 3. Os comandos que **alteram** dados estão assinalados com ✎.
+Tudo o que está aqui também se faz pela interface web; a linha de comandos serve para automatizar e diagnosticar. Os comandos que **alteram** dados estão assinalados com ✎.
 
 ```bash
 alias iddmask='sudo runuser -u iddmask -- env IDDMASK_CONFIG=/etc/iddmask/app.ini IDDMASK_SQL_DIR=/opt/iddmask/sql php /var/www/iddmask/cli/iddmask.php'
@@ -215,7 +263,9 @@ O PHP grava cada vetor com `VEC_FromText(json_encode($vetor))`. O serviço recus
 - As chaves API dos utilizadores e os termos das regras estão cifrados e ligados ao dono.
 - As palavras-passe usam Argon2id. O login demora o mesmo tempo quer o email exista ou não.
 - O serviço NLP, o Ollama e o MariaDB escutam só em `127.0.0.1`. Nunca os expor à Internet.
-- `app/lib` e `app/cli` não devem ser servidos por HTTP: o passo 3 inclui as regras nginx. Cada ficheiro de `lib/` termina se for chamado diretamente, e o `cli/` só corre em linha de comandos.
+- O nginx serve só `/assets` e o `index.php`; `lib/`, `cli/`, `views/` e ficheiros ocultos dão 404. Além disso, cada ficheiro de `lib/` e `views/` termina se for chamado diretamente, e o `cli/` só corre em linha de comandos.
+- A interface não carrega nada de fora (sem Google Fonts nem CDNs), e a CSP bloqueia scripts e estilos inline.
+- O pool PHP-FPM corre como `iddmask`, com `exec`/`system`/`proc_open` desativados e ficheiros temporários em `/var/lib/iddmask/tmp`.
 - `audit_log` regista login, upload, abertura de revisão, envio à IA (modo, cache, origem da chave), alterações de chave e apagamentos.
 
 ## Limitações conhecidas
@@ -242,4 +292,10 @@ Plataforma completa (23 verificações): contas, chaves, pastas, deduplicação,
 ```bash
 python3 tests/e2e/fakes.py /tmp/anthropic.log &      # Ollama falso em 11434 (parar o verdadeiro antes)
 IDDMASK_CONFIG=/caminho/teste.ini FAKE_LOG=/tmp/anthropic.log tests/e2e/run.sh
+```
+
+Interface web no browser (29 verificações): login, criação de projeto, envio de uma pasta com subpastas, revisão (desligar entidades e acrescentar termos), conversa com reidentificação e painel do que foi enviado, largura de telemóvel, isolamento por HTTP (um segundo utilizador recebe 404 em tudo o que é do primeiro), CSRF e ausência de erros de CSP. Precisa do Playwright (`pip install playwright && playwright install chromium`):
+
+```bash
+FAKE_LOG=/tmp/anthropic.log BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/ui/ui_test.py
 ```

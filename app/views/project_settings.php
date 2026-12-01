@@ -1,0 +1,84 @@
+<?php
+/** IDDMask v1.3.0 — definições do projeto */
+defined('IDDMASK') || exit;
+use IDDMask\Web\View as V;
+use IDDMask\Text;
+$pid = (int) $project['id'];
+$defaultTypes = ['PESSOA', 'MORADA', 'CODIGO_POSTAL', 'NIF', 'NISS', 'CC', 'IBAN', 'CARTAO_PAGAMENTO', 'TELEFONE', 'EMAIL', 'MATRICULA', 'IP'];
+$active = $types ?: $defaultTypes;
+?>
+<main class="main">
+  <div class="page-head">
+    <div>
+      <div class="crumbs"><a href="/">Projetos</a> / <a href="/p/<?= $pid ?>"><?= V::e($project['name']) ?></a></div>
+      <h1>Definições do projeto</h1>
+    </div>
+    <div class="actions"><a class="btn" href="/p/<?= $pid ?>">Voltar ao projeto</a></div>
+  </div>
+
+  <form method="post" action="/p/<?= $pid ?>/settings" class="grid2">
+    <input type="hidden" name="_csrf" value="<?= V::e($csrf) ?>">
+    <section class="card">
+      <div class="card-h"><h2>Geral</h2></div>
+      <div class="card-b">
+        <div class="field"><label for="name">Nome</label><input type="text" id="name" name="name" value="<?= V::e($project['name']) ?>" required></div>
+        <div class="field"><label for="description">Descrição</label><input type="text" id="description" name="description" value="<?= V::e($project['description']) ?>"></div>
+        <div class="field">
+          <label for="instructions">Instruções para a IA</label>
+          <textarea id="instructions" name="instructions" rows="6"><?= V::e($project['instructions']) ?></textarea>
+          <span class="hint">Não são mascaradas: não escreva aqui dados pessoais.</span>
+        </div>
+        <label class="check"><input type="checkbox" name="review_required" value="1" <?= (int) $project['review_required'] ? 'checked' : '' ?>> Rever as entidades de cada documento antes de indexar</label>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-h"><h2>IA e custos</h2></div>
+      <div class="card-b">
+        <div class="field">
+          <label for="default_model">Modelo</label>
+          <input type="text" id="default_model" name="default_model" value="<?= V::e($project['default_model']) ?>" list="models">
+          <datalist id="models"><option value="claude-haiku-5-5"><option value="claude-sonnet-5-5"><option value="claude-opus-5-5"></datalist>
+          <span class="hint">Haiku: mais barato, para extrair e resumir. Sonnet: equilíbrio. Opus: análise complexa.</span>
+        </div>
+        <div class="field">
+          <label for="cache_ttl">Duração da cache da Anthropic</label>
+          <select id="cache_ttl" name="cache_ttl">
+            <option value="5m" <?= $project['cache_ttl'] === '5m' ? 'selected' : '' ?>>5 minutos (escrita a 1,25×)</option>
+            <option value="1h" <?= $project['cache_ttl'] === '1h' ? 'selected' : '' ?>>1 hora (escrita a 2×) — para sessões longas com pausas</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="full_doc_words">Enviar documentos inteiros até (palavras)</label>
+          <input type="number" id="full_doc_words" name="full_doc_words" min="0" step="1000" value="<?= (int) $project['full_doc_words'] ?>">
+          <span class="hint">Abaixo deste total, a IA recebe os documentos do âmbito completos e em cache (respostas mais completas, perguntas seguintes baratas). Acima, recebe só os excertos mais relevantes.</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="card span2">
+      <div class="card-h"><h2>O que mascarar</h2></div>
+      <div class="card-b">
+        <div class="typesgrid">
+          <?php foreach (Text::TYPES as $t): if ($t === 'TERMO') { continue; } ?>
+            <label class="check"><input type="checkbox" name="types[]" value="<?= $t ?>" <?= in_array($t, $active, true) ? 'checked' : '' ?>> <?= V::e(V::TYPES[$t]) ?></label>
+          <?php endforeach; ?>
+        </div>
+        <p class="muted small">Organizações e locais estão desligados por omissão porque retiram contexto útil (ex.: «Autoridade Tributária», «Aveiro»). As alterações aplicam-se aos documentos enviados a partir de agora. Termos específicos: use as <a href="/rules">regras</a>.</p>
+        <div class="actions form-end"><button class="btn primary" type="submit">Guardar definições</button></div>
+      </div>
+    </section>
+  </form>
+
+  <section class="card danger-zone">
+    <div class="card-h"><h2>Apagar projeto</h2></div>
+    <form class="card-b js-confirm" data-confirm="Apagar o projeto e TODOS os documentos, conversas e dados? Não há forma de recuperar." method="post" action="/p/<?= $pid ?>/delete">
+      <input type="hidden" name="_csrf" value="<?= V::e($csrf) ?>">
+      <p class="muted small">Apaga documentos, ficheiros cifrados, entidades, conversas e cache deste projeto. Irreversível.</p>
+      <div class="row">
+        <div class="field"><label for="confirm">Escreva o nome do projeto para confirmar</label><input type="text" id="confirm" name="confirm" autocomplete="off"></div>
+        <div class="field grow0"><button class="btn danger" type="submit">Apagar projeto</button></div>
+      </div>
+    </form>
+  </section>
+</main>

@@ -1,20 +1,23 @@
 #!/usr/bin/env bash
 # =====================================================================
-# IDDMask v1.2.0 — instalação nativa (sem Docker)
+# IDDMask v1.3.0 — instalação nativa (sem Docker)
 #
 # Suportado: Debian 12 / 13, Ubuntu 22.04 / 24.04 (x86_64), numa VM dedicada.
 # Pode ser executado várias vezes: atualiza o código e as dependências e
 # não toca na configuração nem nas passwords já existentes.
 #
 # Uso:
-#   sudo ./install.sh                  instala tudo (NLP + Ollama + MariaDB 11.8 + app PHP + worker)
+#   sudo ./install.sh                  instala tudo (NLP + Ollama + MariaDB 11.8 + app PHP + worker + nginx)
 #   sudo ./install.sh --no-mariadb     sem MariaDB (usar uma BD 11.7+ noutra máquina)
 #   sudo ./install.sh --bind 10.0.0.5  serviço NLP a escutar nesse IP (PHP noutra máquina)
 #   sudo ./install.sh --skip-tests     não corre os testes finais
+#   sudo ./install.sh --web-listen 127.0.0.1:8080   onde o nginx escuta (omissão: 127.0.0.1:8080)
+#   sudo ./install.sh --trust-proxy 10.0.0.9        IP do cloudflared, se correr noutra máquina
+#   sudo ./install.sh --cloudflare-token <token>    instala o cloudflared com o token do túnel
 # =====================================================================
 set -euo pipefail
 
-IDD_VERSION="1.2.0"
+IDD_VERSION="1.3.0"
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 APP_USER="iddmask"
@@ -40,6 +43,9 @@ MARIADB_MIN="11.7"
 WITH_MARIADB=1
 BIND=""
 RUN_TESTS=1
+WEB_LISTEN="127.0.0.1:8080"
+TRUST_PROXY=()
+CF_TOKEN=""
 
 # ---------------------------------------------------------------------
 c_ok()   { printf '\033[1;32m[ok]\033[0m %s\n' "$*"; }
@@ -56,7 +62,13 @@ while [ $# -gt 0 ]; do
     --bind) shift; BIND="${1:-}"; [ -n "$BIND" ] || die "--bind precisa de um IP" ;;
     --bind=*) BIND="${1#--bind=}" ;;
     --skip-tests) RUN_TESTS=0 ;;
-    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+    --web-listen) shift; WEB_LISTEN="${1:-}"; [ -n "$WEB_LISTEN" ] || die "--web-listen precisa de ip:porta" ;;
+    --web-listen=*) WEB_LISTEN="${1#--web-listen=}" ;;
+    --trust-proxy) shift; [ -n "${1:-}" ] || die "--trust-proxy precisa de um IP"; TRUST_PROXY+=("$1") ;;
+    --trust-proxy=*) TRUST_PROXY+=("${1#--trust-proxy=}") ;;
+    --cloudflare-token) shift; CF_TOKEN="${1:-}"; [ -n "$CF_TOKEN" ] || die "--cloudflare-token precisa do token" ;;
+    --cloudflare-token=*) CF_TOKEN="${1#--cloudflare-token=}" ;;
+    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
     *) die "Opção desconhecida: $1" ;;
   esac
   shift
@@ -93,7 +105,7 @@ apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
   python3 python3-venv python3-pip curl ca-certificates gnupg openssl zstd rsync \
   tesseract-ocr tesseract-ocr-por tesseract-ocr-eng \
-  php-cli php-mysql php-curl php-mbstring php-intl >/dev/null
+  php-cli php-fpm php-mysql php-curl php-mbstring php-intl nginx >/dev/null
 c_ok "Pacotes do sistema"
 
 PYV=$(python3 -c 'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")')
@@ -358,7 +370,54 @@ else
 fi
 
 # ---------------------------------------------------------------------
-# 9. Testes finais
+# 9. Interface web: PHP-FPM (pool dedicado) + nginx (só local) + túnel
+# ---------------------------------------------------------------------
+install -d -m 0700 -o "$APP_USER" -g "$APP_USER" "${DATA_DIR}/sessions" "${DATA_DIR}/tmp"
+install -d -m 0750 -o "$APP_USER" -g "$APP_USER" /var/log/iddmask
+
+MAX_MB=$(env_get "$APP_INI" max_upload_mb); MAX_MB=${MAX_MB:-100}
+FPM_POOL_DIR="/etc/php/${PHPV}/fpm/pool.d"
+[ -d "$FPM_POOL_DIR" ] || die "PHP-FPM ${PHPV} não encontrado (${FPM_POOL_DIR})."
+sed -e "s/__UPLOAD_MB__/${MAX_MB}/" -e "s/__POST_MB__/$((MAX_MB + 10))/" \
+  "${SRC_DIR}/config/php-fpm-iddmask.conf" > "${FPM_POOL_DIR}/iddmask.conf"
+systemctl enable "php${PHPV}-fpm" >/dev/null 2>&1 || true
+systemctl restart "php${PHPV}-fpm"
+c_ok "PHP-FPM ${PHPV} (pool iddmask)"
+
+REAL_IPS=""
+for ip in "${TRUST_PROXY[@]}"; do
+  REAL_IPS="${REAL_IPS}    set_real_ip_from ${ip};\n"
+done
+sed -e "s|__LISTEN__|${WEB_LISTEN}|" -e "s|__BODY_MB__|$((MAX_MB + 10))|" -e "s|__REAL_IP_FROM__|${REAL_IPS}|" \
+  "${SRC_DIR}/config/nginx-iddmask.conf" > /etc/nginx/sites-available/iddmask
+ln -sf /etc/nginx/sites-available/iddmask /etc/nginx/sites-enabled/iddmask
+nginx -t >/dev/null 2>&1 || { nginx -t; die "Configuração nginx inválida."; }
+systemctl enable nginx >/dev/null 2>&1 || true
+systemctl reload nginx 2>/dev/null || systemctl restart nginx
+WEB_URL="http://${WEB_LISTEN}"
+[ "${WEB_LISTEN%%:*}" = "0.0.0.0" ] && WEB_URL="http://127.0.0.1:${WEB_LISTEN##*:}"
+c_ok "nginx a servir a interface em ${WEB_URL}"
+
+if [ -n "$CF_TOKEN" ]; then
+  if ! command -v cloudflared >/dev/null 2>&1; then
+    c_info "A instalar o cloudflared..."
+    install -d -m 0755 /usr/share/keyrings
+    curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg -o /usr/share/keyrings/cloudflare-main.gpg
+    echo "deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main" \
+      > /etc/apt/sources.list.d/cloudflared.list
+    apt-get update -qq
+    apt-get install -y -qq cloudflared >/dev/null
+  fi
+  if systemctl list-unit-files cloudflared.service >/dev/null 2>&1 && systemctl is-enabled --quiet cloudflared 2>/dev/null; then
+    c_ok "cloudflared já instalado como serviço (token não alterado)"
+  else
+    cloudflared service install "$CF_TOKEN" >/dev/null 2>&1 || die "Falha ao instalar o serviço cloudflared (token inválido?)."
+    c_ok "Túnel Cloudflare instalado como serviço"
+  fi
+fi
+
+# ---------------------------------------------------------------------
+# 10. Testes finais
 # ---------------------------------------------------------------------
 if [ "$RUN_TESTS" -eq 1 ]; then
   TOKEN=$(env_get "$NLP_ENV" SERVICE_TOKEN)
@@ -389,6 +448,10 @@ if [ "$RUN_TESTS" -eq 1 ]; then
     if systemctl is-active --quiet iddmask-worker; then c_ok "Worker em execução"
     else c_warn "Worker parado (journalctl -u iddmask-worker)"; FAIL=1; fi
   fi
+  CODE=$(curl -s -o /dev/null -w '%{http_code}' "${WEB_URL}/login" || true)
+  [ "$CODE" = "200" ] && c_ok "Interface web responde" || { c_warn "Interface web: HTTP ${CODE} (ver /var/log/iddmask/php-error.log)"; FAIL=1; }
+  CODE=$(curl -s -o /dev/null -w '%{http_code}' "${WEB_URL}/lib/Config.php" || true)
+  [ "$CODE" = "404" ] && c_ok "Código interno não exposto" || { c_warn "/lib/ acessível (HTTP ${CODE})"; FAIL=1; }
   [ "$FAIL" -eq 0 ] || c_warn "Alguns testes falharam — rever as mensagens acima."
 fi
 
@@ -399,6 +462,7 @@ cat <<EOF
 
   Serviço NLP:      ${URL}   (systemctl status iddmask-nlp)
   Aplicação:        ${APP_WEB}
+  Interface web:    ${WEB_URL}   (aceder pelo túnel Cloudflare)
   Worker:           systemctl status iddmask-worker
   Configuração:     ${APP_INI}   (BD, chave-mestra, chave da plataforma)
                     ${NLP_ENV}
@@ -406,9 +470,16 @@ cat <<EOF
   Logs:             journalctl -u iddmask-nlp -u iddmask-worker -f
   Comandos:         ${PHPCLI} help
   Primeiro admin:   ${PHPCLI} user:add <email> "<nome>" --admin
+  Logs web:         /var/log/nginx/iddmask.error.log, /var/log/iddmask/php-error.log
   Atualizar:        git pull && sudo ./install.sh
 
 EOF
+
+if [ -z "$CF_TOKEN" ] && ! command -v cloudflared >/dev/null 2>&1; then
+  c_info "Túnel Cloudflare: crie um túnel em Zero Trust > Networks > Tunnels e volte a correr"
+  c_info "  sudo ./install.sh --cloudflare-token <token>"
+  c_info "  Public hostname do túnel -> Service: ${WEB_URL}"
+fi
 
 if [ "$NEW_MASTER" -eq 1 ]; then
   c_warn "Foi gerada uma chave-mestra nova em ${APP_INI}."

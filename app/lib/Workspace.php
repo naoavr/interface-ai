@@ -334,6 +334,56 @@ final class Workspace
         $this->app->audit($this->userId, (int) $d['project_id'], 'document_deleted', ['document_id' => $documentId]);
     }
 
+    /** Volta a processar um documento (ex.: depois de um erro). */
+    public function reprocessDocument(int $documentId): void
+    {
+        $d = $this->document($documentId);
+        if (in_array($d['status'], ['pending', 'extracting', 'detecting', 'masking', 'embedding'], true)) {
+            throw new UserError('O documento já está a ser processado.');
+        }
+        $this->db->run("UPDATE documents SET status = 'pending', error_msg = NULL WHERE id = ?", [$documentId]);
+        $this->db->run('DELETE FROM document_staging WHERE document_id = ?', [$documentId]);
+        $this->app->jobs()->enqueue('process_document', $this->userId, (int) $d['project_id'], $documentId);
+    }
+
+    /** Desencripta o original para um ficheiro temporário (descarga pelo dono). */
+    public function decryptOriginal(int $documentId): string
+    {
+        $d = $this->document($documentId);
+        $tmp = Storage::tempFile();
+        $this->projectKey((int) $d['project_id'])->decryptFile(
+            $this->app->storageDir . '/' . $d['storage_path'], $tmp, "file|{$documentId}"
+        );
+        $this->app->audit($this->userId, (int) $d['project_id'], 'download', ['document_id' => $documentId]);
+        return $tmp;
+    }
+
+    /** Números do projeto para o painel. */
+    public function projectStats(int $projectId): array
+    {
+        $this->project($projectId);
+        $docs = $this->db->one(
+            "SELECT COUNT(*) AS total, SUM(status = 'review') AS review, SUM(status = 'ready') AS ready,
+                    SUM(status = 'error') AS errors,
+                    SUM(status IN ('pending','extracting','detecting','masking','embedding')) AS processing
+             FROM documents WHERE project_id = ?",
+            [$projectId]
+        );
+        $types = $this->db->all(
+            'SELECT type, COUNT(*) AS n FROM entities WHERE project_id = ? GROUP BY type ORDER BY n DESC',
+            [$projectId]
+        );
+        $chunks = (int) $this->db->value('SELECT COUNT(*) FROM chunks WHERE project_id = ?', [$projectId]);
+        $usage = $this->db->one(
+            "SELECT COUNT(*) AS requests, COALESCE(SUM(cost_usd), 0) AS cost,
+                    COALESCE(SUM(input_tokens), 0) AS input_tokens, COALESCE(SUM(cache_read_tokens), 0) AS cache_read,
+                    COALESCE(SUM(cache_creation_tokens), 0) AS cache_write, COALESCE(SUM(from_local_cache), 0) AS local_hits
+             FROM api_usage WHERE project_id = ? AND user_id = ? AND created_at >= ?",
+            [$projectId, $this->userId, gmdate('Y-m-01')]
+        );
+        return ['documents' => $docs, 'entity_types' => $types, 'chunks' => $chunks, 'usage' => $usage];
+    }
+
     /** Dados da revisão (texto real + entidades detetadas). Só para o dono. */
     public function reviewData(int $documentId): array
     {
