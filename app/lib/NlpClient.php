@@ -1,0 +1,97 @@
+<?php
+/**
+ * IDDMask v1.2.0 — cliente do serviço NLP interno (Python)
+ */
+declare(strict_types=1);
+
+namespace IDDMask;
+
+defined('IDDMASK') || exit;
+
+final class NlpClient
+{
+    private string $url;
+    private string $token;
+
+    public function __construct(Config $c)
+    {
+        $this->url = rtrim($c->str('nlp', 'url', 'http://127.0.0.1:8090'), '/');
+        $this->token = $c->str('nlp', 'token');
+        if ($this->token === '') {
+            throw new \RuntimeException('[nlp] token não configurado.');
+        }
+    }
+
+    public function extract(string $file, string $filename, string $ocr = 'auto'): array
+    {
+        return $this->call('/extract', [
+            'file' => new \CURLFile($file, 'application/octet-stream', $filename),
+            'ocr' => $ocr,
+            'strip_repeated' => 'true',
+        ], false, 900);
+    }
+
+    /**
+     * @param string[] $texts
+     * @param array<int, array{term:string,type:?string}> $always
+     * @param string[] $never
+     */
+    public function detect(array $texts, ?array $types, array $always, array $never, float $minScore = 0.0): array
+    {
+        $body = ['texts' => array_values($texts), 'always' => $always, 'never' => $never, 'min_score' => $minScore];
+        if ($types) {
+            $body['types'] = array_values($types);
+        }
+        return $this->call('/detect', $body, true, 600)['results'];
+    }
+
+    public function chunk(array $pages, int $words, int $overlap): array
+    {
+        return $this->call('/chunk', ['pages' => $pages, 'target_words' => $words, 'overlap_words' => $overlap], true)['chunks'];
+    }
+
+    /** @return array{model:string,dims:int,embeddings:array} */
+    public function embed(array $texts): array
+    {
+        return $this->call('/embed', ['texts' => array_values($texts)], true, 900);
+    }
+
+    private function call(string $path, array $body, bool $json, int $timeout = 120): array
+    {
+        $ch = curl_init($this->url . $path);
+        $headers = ['X-Service-Token: ' . $this->token];
+        if ($json) {
+            $headers[] = 'Content-Type: application/json';
+            $post = json_encode($body, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        } else {
+            $post = $body;
+        }
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_POST => true,
+            CURLOPT_POSTFIELDS => $post,
+            CURLOPT_HTTPHEADER => $headers,
+            CURLOPT_TIMEOUT => $timeout,
+            CURLOPT_CONNECTTIMEOUT => 5,
+        ]);
+        $res = curl_exec($ch);
+        $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $err = curl_error($ch);
+        curl_close($ch);
+        if ($res === false) {
+            throw new \RuntimeException("Serviço NLP inacessível ({$this->url}): {$err}");
+        }
+        $data = json_decode((string) $res, true);
+        if ($status !== 200 || !is_array($data)) {
+            $detail = is_array($data) ? ($data['detail'] ?? '') : substr((string) $res, 0, 300);
+            if (is_array($detail)) {
+                $detail = json_encode($detail, JSON_UNESCAPED_UNICODE);
+            }
+            if ($status === 415 || $status === 413 || $status === 422) {
+                throw new UserError((string) $detail);
+            }
+            throw new \RuntimeException("Serviço NLP {$path}: HTTP {$status} {$detail}");
+        }
+        return $data;
+    }
+}

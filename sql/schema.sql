@@ -1,8 +1,14 @@
 -- =====================================================================
--- IDDMask v1.1.0 — esquema da base de dados
+-- IDDMask v1.2.0 — esquema da base de dados
 -- Requer MariaDB 11.7+ (recomendado 11.8 LTS) por causa do tipo VECTOR.
 --
 -- Princípios:
+--  * Multi-utilizador com isolamento total: cada projeto pertence a um
+--    único utilizador (projects.user_id) e não há partilha entre contas.
+--    Tudo o resto (pastas, documentos, entidades, blocos, conversas,
+--    cache) pendura do projeto. O PHP verifica sempre o dono.
+--  * Cada utilizador pode guardar a sua chave da API Anthropic, cifrada
+--    com a chave-mestra (users.anthropic_key_enc).
 --  * A base de dados NUNCA guarda texto real dos documentos: só texto
 --    mascarado ([PESSOA_1], [NIF_3]...).
 --  * Os valores reais existem apenas na tabela `entities`, cifrados
@@ -29,6 +35,10 @@ CREATE TABLE IF NOT EXISTS users (
   role            ENUM('admin','user') NOT NULL DEFAULT 'user',
   active          TINYINT(1) NOT NULL DEFAULT 1,
   totp_secret_enc VARBINARY(255) NULL,
+  anthropic_key_enc    VARBINARY(512) NULL COMMENT 'chave API própria, cifrada (AD = user id)',
+  anthropic_key_hint   VARCHAR(16) NULL COMMENT 'só os últimos 4 caracteres, para mostrar',
+  anthropic_key_set_at DATETIME NULL,
+  allow_platform_key   TINYINT(1) NOT NULL DEFAULT 0 COMMENT 'pode usar a chave da plataforma quando não tem chave própria',
   created_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   last_login_at   DATETIME NULL,
   UNIQUE KEY uq_users_email (email)
@@ -39,6 +49,7 @@ CREATE TABLE IF NOT EXISTS users (
 -- ---------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS projects (
   id              INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_id         INT UNSIGNED NOT NULL COMMENT 'dono único do projeto',
   name            VARCHAR(190) NOT NULL,
   description     TEXT NULL,
   instructions    MEDIUMTEXT NULL COMMENT 'system prompt fixo do projeto (entra na prompt cache)',
@@ -47,25 +58,16 @@ CREATE TABLE IF NOT EXISTS projects (
   min_score       DECIMAL(3,2) NOT NULL DEFAULT 0.00,
   chunk_words     SMALLINT UNSIGNED NOT NULL DEFAULT 500,
   chunk_overlap   SMALLINT UNSIGNED NOT NULL DEFAULT 50,
+  review_required TINYINT(1) NOT NULL DEFAULT 1 COMMENT '1 = documentos param em revisão antes de indexar',
+  cache_ttl       ENUM('5m','1h') NOT NULL DEFAULT '5m' COMMENT 'TTL do prompt caching da Anthropic',
+  full_doc_words  INT UNSIGNED NOT NULL DEFAULT 30000 COMMENT 'até este nº de palavras envia documentos inteiros (melhor cache); acima usa pesquisa',
   key_enc         VARBINARY(128) NOT NULL COMMENT 'chave do projeto cifrada com a chave-mestra',
   key_version     SMALLINT UNSIGNED NOT NULL DEFAULT 1 COMMENT 'versão da chave-mestra usada',
-  created_by      INT UNSIGNED NOT NULL,
   created_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   archived_at     DATETIME NULL,
-  KEY idx_projects_archived (archived_at),
-  CONSTRAINT fk_projects_user FOREIGN KEY (created_by) REFERENCES users(id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
-CREATE TABLE IF NOT EXISTS project_members (
-  project_id      INT UNSIGNED NOT NULL,
-  user_id         INT UNSIGNED NOT NULL,
-  role            ENUM('owner','editor','viewer') NOT NULL DEFAULT 'viewer',
-  added_at        DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (project_id, user_id),
-  KEY idx_pm_user (user_id),
-  CONSTRAINT fk_pm_project FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
-  CONSTRAINT fk_pm_user    FOREIGN KEY (user_id)    REFERENCES users(id)    ON DELETE CASCADE
+  KEY idx_projects_user (user_id, archived_at),
+  CONSTRAINT fk_projects_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ---------------------------------------------------------------------
@@ -80,6 +82,7 @@ CREATE TABLE IF NOT EXISTS folders (
   created_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE KEY uq_folders_name (project_id, parent_id, name),
   KEY idx_folders_parent (parent_id),
+  KEY idx_folders_path (project_id, path(191)),
   CONSTRAINT fk_folders_project FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -112,6 +115,15 @@ CREATE TABLE IF NOT EXISTS documents (
   KEY idx_documents_status (status),
   CONSTRAINT fk_documents_project FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
   CONSTRAINT fk_documents_user    FOREIGN KEY (uploaded_by) REFERENCES users(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Dados em revisão (texto extraído + entidades detetadas), CIFRADOS com a
+-- chave do projeto. Apagados assim que o documento é confirmado e mascarado.
+CREATE TABLE IF NOT EXISTS document_staging (
+  document_id     INT UNSIGNED PRIMARY KEY,
+  data_enc        LONGBLOB NOT NULL,
+  created_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_staging_document FOREIGN KEY (document_id) REFERENCES documents(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Texto MASCARADO por página (permite reprocessar blocos sem voltar a extrair)
@@ -165,19 +177,20 @@ CREATE TABLE IF NOT EXISTS document_entities (
   CONSTRAINT fk_de_entity   FOREIGN KEY (entity_id)   REFERENCES entities(id)  ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- Regras do projeto: termos a mascarar sempre / nunca (project_id = 0 -> globais)
--- O termo fica cifrado: também pode ser confidencial (nome de código de um projeto, etc.)
+-- Regras de mascaramento do utilizador: termos a mascarar sempre / nunca.
+-- project_id = 0 -> valem para todos os projetos desse utilizador.
+-- O termo fica cifrado (AD = user id); term_hash = HMAC com chave derivada da chave-mestra.
 CREATE TABLE IF NOT EXISTS mask_rules (
   id              INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_id         INT UNSIGNED NOT NULL,
   project_id      INT UNSIGNED NOT NULL DEFAULT 0,
   rule_type       ENUM('always','never') NOT NULL,
   term_enc        VARBINARY(1024) NOT NULL,
   term_hash       BINARY(32) NOT NULL,
   entity_type     VARCHAR(32) NULL COMMENT 'só para always; NULL = TERMO',
-  created_by      INT UNSIGNED NULL,
   created_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  UNIQUE KEY uq_rules (project_id, rule_type, term_hash),
-  KEY idx_rules_project (project_id)
+  UNIQUE KEY uq_rules (user_id, project_id, rule_type, term_hash),
+  CONSTRAINT fk_rules_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ---------------------------------------------------------------------
@@ -236,7 +249,7 @@ CREATE TABLE IF NOT EXISTS conversations (
   updated_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   KEY idx_conv_project_user (project_id, user_id),
   CONSTRAINT fk_conv_project FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
-  CONSTRAINT fk_conv_user    FOREIGN KEY (user_id)    REFERENCES users(id)
+  CONSTRAINT fk_conv_user    FOREIGN KEY (user_id)    REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS messages (
@@ -282,6 +295,7 @@ CREATE TABLE IF NOT EXISTS api_usage (
   user_id               INT UNSIGNED NULL,
   conversation_id       INT UNSIGNED NULL,
   kind                  ENUM('chat','batch','metadata','summary') NOT NULL DEFAULT 'chat',
+  key_source            ENUM('own','platform','none') NOT NULL DEFAULT 'own' COMMENT 'chave usada: própria do utilizador ou da plataforma',
   model                 VARCHAR(64) NOT NULL,
   input_tokens          INT UNSIGNED NOT NULL DEFAULT 0,
   output_tokens         INT UNSIGNED NOT NULL DEFAULT 0,
@@ -300,6 +314,7 @@ CREATE TABLE IF NOT EXISTS model_prices (
   input_per_mtok        DECIMAL(10,4) NOT NULL,
   output_per_mtok       DECIMAL(10,4) NOT NULL,
   cache_write_mult      DECIMAL(5,3) NOT NULL DEFAULT 1.250,
+  cache_write_1h_mult   DECIMAL(5,3) NOT NULL DEFAULT 2.000,
   cache_read_mult       DECIMAL(5,3) NOT NULL DEFAULT 0.100,
   batch_mult            DECIMAL(5,3) NOT NULL DEFAULT 0.500,
   active                TINYINT(1) NOT NULL DEFAULT 1,
@@ -313,6 +328,7 @@ CREATE TABLE IF NOT EXISTS jobs (
   id              BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   type            ENUM('process_document','reindex_document','reindex_project','batch_submit','batch_poll','cleanup')
                   NOT NULL,
+  user_id         INT UNSIGNED NULL,
   project_id      INT UNSIGNED NULL,
   document_id     INT UNSIGNED NULL,
   payload         JSON NULL,
@@ -391,7 +407,7 @@ CREATE TABLE IF NOT EXISTS settings (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 INSERT IGNORE INTO settings (k, v) VALUES
-  ('schema_version', '1.0.0'),
+  ('schema_version', '1.2.0'),
   ('nlp_service_url', 'http://127.0.0.1:8090'),
   ('response_cache_ttl_days', '30'),
   ('search_top_k', '8'),

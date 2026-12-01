@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# =====================================================================
+# IDDMask v1.2.0 — teste de ponta a ponta (multi-utilizador, isolamento,
+# mascaramento, cache). NÃO correr em produção: usa uma BD de teste.
+#
+# Requisitos: serviço NLP a correr, tests/e2e/fakes.py a correr
+# (falsos Ollama e Anthropic), e um app.ini de teste com:
+#   [anthropic] api_url = http://127.0.0.1:9911
+#               platform_key = sk-ant-platform-xxxxxxxxxxxxxxxxxxxxxxxxxxxx
+#   [db] … uma base de dados VAZIA
+#
+# Uso: IDDMASK_CONFIG=/caminho/teste.ini FAKE_LOG=/caminho/anthropic.log tests/e2e/run.sh
+# =====================================================================
+set -uo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+export IDDMASK_SQL_DIR="${ROOT}/sql"
+C="php ${ROOT}/app/cli/iddmask.php"
+: "${IDDMASK_CONFIG:?defina IDDMASK_CONFIG}"
+: "${FAKE_LOG:?defina FAKE_LOG (ficheiro de registo do fakes.py)}"
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+PASS=0; FAILS=0
+ok()   { echo "  ok   $1"; PASS=$((PASS+1)); }
+bad()  { echo "  FALHA $1"; FAILS=$((FAILS+1)); }
+expect() { if echo "$2" | grep -q -- "$3"; then ok "$1"; else bad "$1 — obtido: ${2:0:200}"; fi; }
+
+mkdir -p "$TMP/A/Contratos/2026" "$TMP/A/Faturas" "$TMP/B"
+cat > "$TMP/A/Contratos/2026/contrato.txt" <<'TXT'
+CONTRATO
+Entre: Carlos Manuel Ribeiro, NIF 123456789, telemóvel 912 345 678.
+O pagamento é feito para o IBAN PT50 0002 0123 1234 5678 9015 4, no prazo de 30 dias.
+TXT
+printf 'Cliente: Carlos Manuel Ribeiro, NIF 123456789. Email: carlos.ribeiro@exemplo.pt\n' > "$TMP/A/Faturas/fatura.txt"
+printf 'Reunião com Joana Ferreira Lopes, telemóvel 936 111 222.\n' > "$TMP/B/notas.txt"
+
+echo "== esquema"
+expect "migrate" "$($C migrate 2>&1)" "1.2.0"
+
+echo "== contas e chaves"
+IDDMASK_SECRET=PalavraPasse123 $C user:add ana@teste.pt Ana >/dev/null
+IDDMASK_SECRET=PalavraPasse123 $C user:add bruno@teste.pt Bruno >/dev/null
+expect "chave inválida recusada" "$(IDDMASK_SECRET=sk-ant-invalida-xxxxxxxxxxxxxxxxxxxxxxxx $C user:key ana@teste.pt 2>&1)" "recusou"
+expect "chave válida guardada" "$(IDDMASK_SECRET=sk-ant-valid-ana-xxxxxxxxxxxxxxxxxxxxxxxx $C user:key ana@teste.pt 2>&1)" "guardada"
+
+echo "== projetos, pastas, deduplicação"
+PA=$($C project:add ana@teste.pt "Projeto A" | grep -o '[0-9]\+')
+PB=$($C project:add bruno@teste.pt "Projeto B" --no-review | grep -o '[0-9]\+')
+$C doc:add ana@teste.pt "$PA" "$TMP/A/Contratos" >/dev/null
+$C doc:add ana@teste.pt "$PA" "$TMP/A/Faturas" >/dev/null
+expect "duplicado detetado" "$($C doc:add ana@teste.pt "$PA" "$TMP/A/Faturas/fatura.txt" --folder=Faturas)" "já existia"
+$C doc:add bruno@teste.pt "$PB" "$TMP/B/notas.txt" >/dev/null
+$C worker --once >/dev/null
+DOCS=$($C doc:list ana@teste.pt "$PA")
+expect "documentos da Ana em revisão" "$DOCS" "review"
+expect "pasta Contratos/2026 criada" "$DOCS" "Contratos/2026"
+D1=$(echo "$DOCS" | awk '/contrato/ {print $1}'); D2=$(echo "$DOCS" | awk '/fatura/ {print $1}')
+expect "documento do Bruno pronto (sem revisão)" "$($C doc:list bruno@teste.pt "$PB")" "ready"
+
+echo "== isolamento entre utilizadores"
+expect "Bruno não vê documento da Ana" "$($C doc:review bruno@teste.pt "$D1" 2>&1)" "não encontrado"
+expect "Bruno não lista projeto da Ana" "$($C doc:list bruno@teste.pt "$PA" 2>&1)" "não encontrado"
+expect "Bruno não pergunta ao projeto da Ana" "$($C ask bruno@teste.pt "$PA" teste 2>&1)" "não encontrado"
+expect "Bruno não confirma revisão da Ana" "$($C doc:confirm bruno@teste.pt "$D1" 2>&1)" "não encontrado"
+
+echo "== revisão e indexação"
+expect "revisão mostra NIF" "$($C doc:review ana@teste.pt "$D1")" "NIF"
+$C doc:confirm ana@teste.pt "$D1" >/dev/null; $C doc:confirm ana@teste.pt "$D2" >/dev/null
+$C worker --once >/dev/null
+expect "documentos prontos" "$($C doc:list ana@teste.pt "$PA" | grep -c ready)" "2"
+
+echo "== perguntas, chaves e cache"
+R1=$($C ask ana@teste.pt "$PA" "Qual o IBAN do Carlos Manuel Ribeiro?")
+expect "pergunta mascarada" "$R1" "\[PESSOA_1\]"
+expect "resposta reidentificada" "$R1" "PT50 0002"
+expect "usa chave própria" "$R1" "chave own"
+expect "segunda vez: cache local" "$($C ask ana@teste.pt "$PA" "Qual o IBAN do Carlos Manuel Ribeiro?")" "CACHE LOCAL"
+expect "outra pergunta: prompt cache lida" "$($C ask ana@teste.pt "$PA" "E o NIF?" | tail -1)" "cache lida [1-9]"
+expect "Bruno sem chave é recusado" "$($C ask bruno@teste.pt "$PB" "Com quem?" 2>&1)" "Não tem chave"
+$C user:platform bruno@teste.pt on >/dev/null
+expect "Bruno com chave da plataforma" "$($C ask bruno@teste.pt "$PB" "Com quem?")" "chave platform"
+
+echo "== nada de dados reais enviado à API"
+LEAKS=$(python3 - "$FAKE_LOG" <<'PY'
+import json, sys
+n = 0
+for l in open(sys.argv[1]):
+    raw = json.dumps(json.loads(l)["body"], ensure_ascii=False)
+    n += sum(w in raw for w in ["Ribeiro", "123456789", "PT50 0002", "912 345", "Joana", "936 111", "carlos.ribeiro"])
+print(n)
+PY
+)
+expect "zero valores reais nos pedidos" "$LEAKS" "^0$"
+
+echo "== apagar conta"
+expect "conta do Bruno apagada" "$($C user:delete bruno@teste.pt --yes)" "apagada"
+expect "projeto da Ana intacto" "$($C doc:list ana@teste.pt "$PA" | grep -c ready)" "2"
+
+echo
+echo "Resultado: ${PASS} ok, ${FAILS} falhas"
+[ "$FAILS" -eq 0 ]

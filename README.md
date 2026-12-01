@@ -1,87 +1,153 @@
-# IDDMask v1.1.0 — Passo 1: base de dados e serviço NLP (instalação nativa)
+# IDDMask v1.2.0 — plataforma intermediária e confidencial entre utilizadores e IA
 
-Intermediário entre o utilizador e a IA. Deteta e mascara dados confidenciais antes de qualquer envio, organiza documentos por projetos e pastas e pesquisa localmente com vetores.
-
-Este pacote contém:
+Deteta e mascara dados confidenciais antes de qualquer envio à IA. Organiza documentos por projetos e pastas, pesquisa localmente com vetores e reidentifica as respostas só para o dono. É multi-utilizador, com isolamento total entre contas, e cada utilizador pode usar a sua própria chave da API Anthropic.
 
 ```
-iddmask-v1.1.0/
-├── install.sh                instalação/atualização nativa (sem Docker)
-├── config/nlp.env.example    modelo de /etc/iddmask/nlp.env
-├── systemd/iddmask-nlp.service
-├── sql/schema.sql            esquema completo (MariaDB 11.7+)
-└── nlp-service/              API interna em Python (FastAPI)
-    ├── app/
-    │   ├── main.py           rotas
-    │   ├── extract.py        PDF/DOCX/XLSX/PPTX/HTML/TXT/imagens + OCR
-    │   ├── detect.py         deteção de dados sensíveis
-    │   ├── validators.py     NIF, NISS, CC, IBAN/NIB, Luhn
-    │   ├── chunker.py        divisão em blocos com nº de página
-    │   ├── embed.py          embeddings via Ollama local
-    │   └── config.py
-    ├── tests/test_service.py
-    └── requirements.txt
+interface-ai/
+├── install.sh                     instalação/atualização nativa (sem Docker)
+├── config/nlp.env.example         modelo de /etc/iddmask/nlp.env
+├── systemd/
+│   ├── iddmask-nlp.service        serviço NLP (Python)
+│   └── iddmask-worker.service     fila de trabalho (PHP)
+├── sql/
+│   ├── schema.sql                 esquema completo (MariaDB 11.7+)
+│   └── migrations/1.2.0.sql       atualização de instalações 1.0/1.1
+├── app/                           aplicação PHP (sem frameworks) -> /var/www/iddmask
+│   ├── lib/                       núcleo (classes)
+│   └── cli/iddmask.php            linha de comandos
+├── nlp-service/                   API interna em Python (extração, OCR, deteção, blocos, embeddings)
+└── tests/e2e/                     teste de ponta a ponta + servidores falsos (Ollama, Anthropic)
 ```
 
-## Alterações face à v1.0.0
+## Alterações na v1.2.0
 
-- Removido o Docker. A instalação passa a ser nativa numa VM, com serviços systemd.
-- O spaCy passa de 3.8.3 para 3.8.16, para suportar Python 3.10 a 3.13. O Debian 13 traz o Python 3.13.
-- O `OLLAMA_URL` por omissão passa a ser `http://127.0.0.1:11434`.
-- O código da aplicação e o esquema SQL não mudaram.
+- **Multi-utilizador com isolamento total.**
+  - Cada projeto pertence a um único utilizador e já não há partilha (`project_members` foi removida).
+  - Tudo passa pela classe `Workspace`, criada com o id do utilizador autenticado.
+  - Um recurso de outra conta dá o mesmo erro que um recurso inexistente.
+- **Chave Anthropic própria por utilizador.**
+  - Fica guardada cifrada e é validada na Anthropic antes de ser aceite, sem gastar tokens.
+  - A chave da plataforma (opcional, no `app.ini`) só é usada por quem não tem chave própria e foi autorizado pelo administrador.
+  - Cada pedido regista qual das chaves foi usada.
+- **Motor PHP (passo 2):**
+  - cifra (libsodium);
+  - mascaramento determinístico e reidentificação;
+  - indexação com revisão;
+  - pesquisa vetorial;
+  - perguntas à IA com prompt caching e cache local;
+  - registo de consumo;
+  - worker systemd;
+  - linha de comandos.
+- **Regras de mascaramento** (sempre/nunca) passam a ser por utilizador, gerais ou por projeto, e ficam cifradas.
+- **Dados em revisão** (texto real e entidades) ficam cifrados em `document_staging` e são apagados quando o documento é confirmado.
+- O serviço NLP não mudou e continua na versão 1.1.0.
+
+## Isolamento entre utilizadores
+
+| Camada | Como isola |
+|---|---|
+| Aplicação | Todas as consultas a projetos, pastas, documentos, regras, conversas e consumo filtram pelo dono (`Workspace`). |
+| Cifra | Cada projeto tem uma chave própria, cifrada com a chave-mestra e ligada ao dono (dados associados `pkey|<user_id>`). Se alguém mudasse um projeto de dono diretamente na BD, a decifra falharia. O mesmo vale para a chave API (`akey|<user_id>`). |
+| Cache | A cache local de respostas é por projeto, logo por utilizador. A prompt cache da Anthropic é por chave/organização e só reaproveita prefixos exatamente iguais. |
+| Ficheiros | `/var/lib/iddmask/storage/u<utilizador>/p<projeto>/`, sempre cifrados. |
+| Administrador | O papel `admin` gere contas (criar, desativar, apagar, autorizar a chave da plataforma). Não tem acesso a projetos nem documentos de ninguém. |
+
+Limite honesto: quem tiver root na VM tem a chave-mestra (`/etc/iddmask/app.ini`) e consegue, em teoria, decifrar tudo. O isolamento protege os utilizadores uns dos outros e contra fugas da base de dados ou dos ficheiros, não contra o administrador do servidor.
+
+## Como a plataforma poupa tokens
+
+1. **Cache local** (`response_cache`). Um pedido idêntico (mesmo modelo, instruções, contexto e pergunta) recebe a resposta guardada e gasta 0 tokens.
+2. **Prompt caching da Anthropic.** Há até 3 pontos de cache por pedido:
+   - as instruções;
+   - os documentos inteiros, quando o âmbito é pequeno (até `full_doc_words`, por omissão 30 000 palavras, configurável por projeto), sempre na mesma ordem;
+   - o histórico da conversa.
+   
+   O TTL é de 5 minutos ou 1 hora, por projeto.
+3. **Pesquisa local** quando o âmbito é grande: só seguem os blocos mais relevantes (8 por omissão). Os embeddings são feitos no Ollama local.
+4. **Deduplicação** de ficheiros e **remoção de cabeçalhos e rodapés** repetidos na extração.
+5. **Histórico limitado** às últimas 12 mensagens.
+
+Cada pedido grava em `api_usage` os tokens de entrada, saída, cache escrita e cache lida, a origem da chave e o custo. O custo só é calculado se o modelo existir em `model_prices`, onde os preços são preenchidos pelo administrador.
 
 ## Requisitos
 
 - VM dedicada (por exemplo, no Proxmox) com **Debian 12/13** ou **Ubuntu 22.04/24.04**, x86_64. Não instalar num nó ISPmanager.
-- RAM: cerca de 1 GB por worker do serviço NLP (spaCy `lg`), mais cerca de 2 GB para o Ollama com o `bge-m3`, mais o MariaDB. Recomendados 6 a 8 GB.
+- RAM: cerca de 1 GB por worker NLP (spaCy `lg`), mais cerca de 2 GB para o Ollama com o `bge-m3`, mais o MariaDB e o PHP. Recomendados 6 a 8 GB.
 - Disco: cerca de 6 GB para dependências e modelos, mais os documentos.
-- GPU não é necessária.
-- Acesso à Internet durante a instalação: apt, PyPI, GitHub (modelo spaCy), ollama.com e, se preciso, o repositório MariaDB.
+- Acesso à Internet durante a instalação: apt, PyPI, GitHub, ollama.com e, se preciso, o repositório MariaDB.
 
 ## Instalação
 
 ```bash
-unzip iddmask-v1.1.0.zip && cd iddmask-v1.1.0
+git clone https://github.com/naoavr/interface-ai.git && cd interface-ai
 sudo ./install.sh
 ```
 
 O script faz, por ordem:
 
-1. Instala os pacotes do sistema: Python, venv, Tesseract com `por` e `eng`, curl, zstd, rsync.
-2. Cria o utilizador de sistema `iddmask` e copia o código para `/opt/iddmask/nlp-service`.
-3. Cria o venv em `/opt/iddmask/venv` e instala as dependências e o modelo spaCy `pt_core_news_lg`.
-4. Cria `/etc/iddmask/nlp.env` com um `SERVICE_TOKEN` aleatório. Só na primeira vez; reinstalações não alteram este ficheiro.
-5. Instala o Ollama (serviço systemd `ollama`, a escutar só em `127.0.0.1:11434`) e descarrega o `bge-m3`.
-6. Instala o MariaDB 11.8:
-   - no Debian 13 vem da própria distribuição;
-   - no Debian 12 e no Ubuntu vem do repositório oficial MariaDB.
-   
-   Depois cria a base de dados `iddmask`, o utilizador com password aleatória (guardada em `/etc/iddmask/db.env`, permissões 0600) e importa o esquema. Se já existir um MariaDB anterior ao 11.7, o script **para** e não o atualiza sozinho.
-7. Instala e arranca o serviço `iddmask-nlp`, com proteções systemd: `ProtectSystem=strict`, `PrivateTmp`, sem capabilities.
-8. Testes finais: OCR em português, deteção, embeddings com 1024 dimensões e funções `VECTOR` no MariaDB.
+1. Instala os pacotes do sistema: Python, Tesseract (`por` e `eng`), PHP 8.1+ (cli, mysql, curl, mbstring, intl), curl, zstd, rsync.
+2. Cria o utilizador de sistema `iddmask` e instala o serviço NLP em `/opt/iddmask/nlp-service`, com o venv e o modelo spaCy `pt_core_news_lg`.
+3. Instala o Ollama e o `bge-m3` (embeddings locais).
+4. Instala o MariaDB 11.8, a base de dados `iddmask` e o utilizador (credenciais em `/etc/iddmask/db.env`).
+5. Copia a aplicação PHP para `/var/www/iddmask` e o SQL para `/opt/iddmask/sql`, e cria `/var/lib/iddmask/storage`.
+6. Cria `/etc/iddmask/app.ini` (só na primeira vez) com uma **chave-mestra aleatória**.
+7. Cria ou atualiza o esquema (`migrate`) e arranca o `iddmask-worker`.
+8. Corre os testes finais: OCR, deteção, embeddings, `VECTOR` e worker.
 
-### Opções
+> ⚠️ **Faça uma cópia de segurança de `/etc/iddmask/app.ini` fora do servidor.** A chave-mestra cifra todos os documentos, valores e chaves API. Sem ela, os dados não se recuperam.
 
-| Opção | Efeito |
-|---|---|
-| `--no-mariadb` | Não instala o MariaDB; o esquema é importado à mão numa BD 11.7+ |
-| `--bind 10.0.0.5` | O serviço NLP escuta nesse IP (PHP noutra máquina); restringir na firewall |
-| `--skip-tests` | Salta os testes finais |
+Opções: `--no-mariadb` (BD noutra máquina; preencher `[db]` no `app.ini`), `--bind <ip>` (serviço NLP acessível pela rede privada), `--skip-tests`.
 
-### Atualizar
+Para **atualizar**, basta `git pull && sudo ./install.sh`. Configuração, chaves e dados mantêm-se, e o esquema é migrado automaticamente.
 
-Descompactar a nova versão e voltar a correr `sudo ./install.sh`. O script atualiza o código e as dependências, reaplica o esquema (só cria o que falta) e reinicia o serviço. Configuração e passwords mantêm-se.
+## Linha de comandos
 
-### Comandos úteis
+Neste passo ainda não há interface web; ela entra no passo 3. Os comandos que **alteram** dados estão assinalados com ✎.
 
 ```bash
-systemctl status iddmask-nlp ollama mariadb
-journalctl -u iddmask-nlp -f
-curl -s http://127.0.0.1:8090/health | python3 -m json.tool
-nano /etc/iddmask/nlp.env && systemctl restart iddmask-nlp
+alias iddmask='sudo runuser -u iddmask -- env IDDMASK_CONFIG=/etc/iddmask/app.ini IDDMASK_SQL_DIR=/opt/iddmask/sql php /var/www/iddmask/cli/iddmask.php'
+
+# contas (administração)
+iddmask user:add admin@exemplo.pt "Administrador" --admin   # ✎ pede a palavra-passe
+iddmask user:add ana@exemplo.pt "Ana"                       # ✎
+iddmask user:list                                           #   só leitura
+iddmask user:key ana@exemplo.pt                             # ✎ pede e valida a chave sk-ant-…
+iddmask user:key ana@exemplo.pt --remove                    # ✎
+iddmask user:platform ana@exemplo.pt on|off                 # ✎ autoriza a chave da plataforma
+iddmask user:disable|user:enable ana@exemplo.pt             # ✎
+iddmask user:delete ana@exemplo.pt --yes                    # ✎ apaga a conta e TODOS os dados dela
+
+# área de um utilizador (sempre isolada)
+iddmask project:add ana@exemplo.pt "Processo X" [--no-review]       # ✎
+iddmask doc:add ana@exemplo.pt 1 /caminho/pasta [--folder=Base]     # ✎ importa a pasta com subpastas
+iddmask doc:list ana@exemplo.pt 1                                   #   só leitura
+iddmask doc:review ana@exemplo.pt 5                                 #   só leitura (mostra valores reais)
+iddmask doc:confirm ana@exemplo.pt 5 [--exclude=3,7]                # ✎
+iddmask ask ana@exemplo.pt 1 "pergunta" [--folder=<id>] [--conv=<id>]   # ✎ envia à IA (texto mascarado)
+iddmask usage ana@exemplo.pt                                        #   só leitura
 ```
 
-## API (só rede interna)
+## Fluxo de um documento
+
+1. `addDocument`:
+   - o ficheiro é guardado cifrado (secretstream) e é calculado o SHA-256;
+   - se o mesmo ficheiro já existir no projeto, é ignorado;
+   - entra na fila.
+2. O worker executa `/extract`, seguido de `/detect` com as regras do utilizador. O resultado fica cifrado em `document_staging`. Se o projeto exigir revisão, o documento passa ao estado `review`.
+3. Na revisão, o dono vê os valores reais. Pode excluir entidades, acrescentar termos e, opcionalmente, gravar essas escolhas como regras.
+4. Mascaramento:
+   - `HMAC(tipo|valor normalizado)` com a chave do projeto dá sempre o mesmo `[TIPO_N]`;
+   - os valores reais ficam só cifrados em `entities` e `entity_variants`;
+   - o staging é apagado.
+5. `/chunk` e depois `/embed` preenchem `chunks` com `VECTOR(1024)`.
+6. Pergunta:
+   - a pergunta é mascarada (valores já conhecidos, deteção e regras);
+   - o âmbito é definido (projeto, pasta com subpastas, ou documentos);
+   - o contexto é escolhido: documentos inteiros em cache ou blocos pesquisados;
+   - segue a chamada à API com a chave do utilizador;
+   - a resposta é reidentificada localmente. `DOC_n` passa ao nome do ficheiro e `[TIPO_N]` ao valor real.
+
+## API do serviço NLP (só rede interna)
 
 Todas as rotas, exceto `/health`, exigem o cabeçalho `X-Service-Token`.
 
@@ -141,36 +207,28 @@ Recebe textos já mascarados e devolve vetores.
 
 O PHP grava cada vetor com `VEC_FromText(json_encode($vetor))`. O serviço recusa vetores cuja dimensão não coincida com `EMBED_DIMS`, para proteger a coluna `VECTOR(1024)`.
 
-## Fluxo previsto (a implementar no passo 2, em PHP)
-
-1. Upload: o ficheiro é cifrado em disco e é calculado o `sha256`. Se já existir no projeto, não é processado de novo.
-2. `/extract`, seguido de `/detect` com as regras `always`/`never` do projeto.
-3. (Opcional) Ecrã de revisão: o utilizador confirma ou corrige as entidades (estado `review` na tabela `documents`).
-4. Mascaramento em PHP:
-   - `HMAC(normalized)` procura a entidade em `entities`;
-   - se não existir, cria `[TIPO_N]` com o valor cifrado;
-   - substitui as posições no texto, do fim para o início.
-5. A tabela `document_pages` recebe o texto mascarado.
-6. `/chunk`, seguido de `/embed`, preenche a tabela `chunks`.
-7. Pergunta:
-   - a pergunta é mascarada com o mesmo mapa e passa por `/embed`;
-   - `VEC_DISTANCE_COSINE` devolve os melhores blocos;
-   - os blocos são enviados à Claude com prompt caching e reidentificados na resposta.
-
 ## Segurança
 
-- A base de dados nunca contém texto real dos documentos. Os valores reais estão só em `entities.value_enc` e `entity_variants.variant_enc`, cifrados com a chave do projeto, que por sua vez está cifrada com a chave-mestra fora da BD.
-- O serviço NLP não grava nada: os ficheiros temporários são apagados no fim de cada pedido.
-- Por omissão, o serviço NLP (8090), o Ollama (11434) e o MariaDB (3306) escutam apenas em `127.0.0.1`. Nunca os expor à Internet.
-- O `SERVICE_TOKEN` é comparado em tempo constante.
+- A base de dados nunca guarda texto real dos documentos.
+  - Os valores reais estão só em `entities` e `entity_variants`, cifrados com a chave do projeto.
+  - O texto em revisão está em `document_staging`, também cifrado.
+- As chaves API dos utilizadores e os termos das regras estão cifrados e ligados ao dono.
+- As palavras-passe usam Argon2id. O login demora o mesmo tempo quer o email exista ou não.
+- O serviço NLP, o Ollama e o MariaDB escutam só em `127.0.0.1`. Nunca os expor à Internet.
+- `app/lib` e `app/cli` não devem ser servidos por HTTP: o passo 3 inclui as regras nginx. Cada ficheiro de `lib/` termina se for chamado diretamente, e o `cli/` só corre em linha de comandos.
+- `audit_log` regista login, upload, abertura de revisão, envio à IA (modo, cache, origem da chave), alterações de chave e apagamentos.
 
 ## Limitações conhecidas
 
 - O NER do spaCy em português é razoável mas não perfeito. Pode falhar nomes raros, apelidos sozinhos ("o Silva disse…") e nomes em maiúsculas. O ecrã de revisão e as regras `always` compensam.
 - `ORGANIZACAO` e `LOCAL` estão desligados por omissão porque mascaram contexto útil ("Autoridade Tributária", "Aveiro"). Podem ser ativados por projeto (`projects.mask_types`).
 - Assinaturas, carimbos e fotografias em PDFs não são tratados. O texto extraído é a única coisa que alguma vez segue para a IA.
+- Rotação da chave-mestra: o esquema suporta várias versões (`master_key_2`…), mas a ferramenta de recifra ainda não existe. Não alterar `current_version` sem ela.
+- Batch API e extração de metadados por pasta ficam para o passo 4 (as tabelas já existem).
 
 ## Testes
+
+Serviço NLP (12 testes):
 
 ```bash
 cd /opt/iddmask/nlp-service
@@ -179,4 +237,9 @@ cd /opt/iddmask/nlp-service
 SPACY_MODEL=pt_core_news_sm SERVICE_TOKEN=teste /opt/iddmask/venv/bin/python -m pytest -q -p no:cacheprovider
 ```
 
-Os 12 testes cobrem validadores, padrões, desempate NIF/telefone, moradas, NER com propagação, regras `always`/`never`, normalização, blocos, remoção de cabeçalhos em PDF, embeddings e autenticação da API.
+Plataforma completa (23 verificações): contas, chaves, pastas, deduplicação, isolamento, revisão, mascaramento, cache local, prompt cache, chave da plataforma, ausência de dados reais nos pedidos e apagamento de conta. Usa um Ollama e uma API Anthropic falsos (`tests/e2e/fakes.py`) e **uma base de dados de teste vazia** (nunca a de produção):
+
+```bash
+python3 tests/e2e/fakes.py /tmp/anthropic.log &      # Ollama falso em 11434 (parar o verdadeiro antes)
+IDDMASK_CONFIG=/caminho/teste.ini FAKE_LOG=/tmp/anthropic.log tests/e2e/run.sh
+```

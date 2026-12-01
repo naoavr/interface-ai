@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
 # =====================================================================
-# IDDMask v1.1.0 — instalação nativa (sem Docker)
+# IDDMask v1.2.0 — instalação nativa (sem Docker)
 #
 # Suportado: Debian 12 / 13, Ubuntu 22.04 / 24.04 (x86_64), numa VM dedicada.
 # Pode ser executado várias vezes: atualiza o código e as dependências e
 # não toca na configuração nem nas passwords já existentes.
 #
 # Uso:
-#   sudo ./install.sh                  instala tudo (serviço NLP + Ollama + MariaDB 11.8)
+#   sudo ./install.sh                  instala tudo (NLP + Ollama + MariaDB 11.8 + app PHP + worker)
 #   sudo ./install.sh --no-mariadb     sem MariaDB (usar uma BD 11.7+ noutra máquina)
 #   sudo ./install.sh --bind 10.0.0.5  serviço NLP a escutar nesse IP (PHP noutra máquina)
 #   sudo ./install.sh --skip-tests     não corre os testes finais
 # =====================================================================
 set -euo pipefail
 
-IDD_VERSION="1.1.0"
+IDD_VERSION="1.2.0"
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 APP_USER="iddmask"
@@ -25,6 +25,12 @@ CONF_DIR="/etc/iddmask"
 NLP_ENV="${CONF_DIR}/nlp.env"
 DB_ENV="${CONF_DIR}/db.env"
 UNIT="/etc/systemd/system/iddmask-nlp.service"
+WORKER_UNIT="/etc/systemd/system/iddmask-worker.service"
+APP_WEB="/var/www/iddmask"
+SQL_DIR="${APP_ROOT}/sql"
+DATA_DIR="/var/lib/iddmask"
+STORAGE_DIR="${DATA_DIR}/storage"
+APP_INI="${CONF_DIR}/app.ini"
 
 DB_NAME="iddmask"
 DB_USER="iddmask"
@@ -86,10 +92,18 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
   python3 python3-venv python3-pip curl ca-certificates gnupg openssl zstd rsync \
-  tesseract-ocr tesseract-ocr-por tesseract-ocr-eng >/dev/null
+  tesseract-ocr tesseract-ocr-por tesseract-ocr-eng \
+  php-cli php-mysql php-curl php-mbstring php-intl >/dev/null
 c_ok "Pacotes do sistema"
 
 PYV=$(python3 -c 'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")')
+PHPV=$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;')
+ver_ge "$PHPV" "8.1" || die "PHP ${PHPV} não suportado (8.1+)."
+for ext in pdo_mysql sodium curl mbstring; do
+  php -m | grep -qi "^${ext}$" || die "Extensão PHP em falta: ${ext}"
+done
+c_ok "PHP ${PHPV}"
+
 case "$PYV" in
   3.10|3.11|3.12|3.13) c_ok "Python ${PYV}" ;;
   *) die "Python ${PYV} não suportado (3.10 a 3.13)." ;;
@@ -232,10 +246,9 @@ GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, REFERENCES, LO
   ON \`${DB_NAME}\`.* TO '${DB_USER}'@'localhost', '${DB_USER}'@'127.0.0.1';
 FLUSH PRIVILEGES;
 SQL
-  mariadb "$DB_NAME" < "${SRC_DIR}/sql/schema.sql"
-  c_ok "Base de dados '${DB_NAME}' e esquema (credenciais em ${DB_ENV})"
+  c_ok "Base de dados '${DB_NAME}' (credenciais em ${DB_ENV})"
 else
-  c_warn "MariaDB não instalado (--no-mariadb). Importar sql/schema.sql numa BD MariaDB ${MARIADB_MIN}+."
+  c_warn "MariaDB não instalado (--no-mariadb). Preencher [db] em ${APP_INI} com uma BD MariaDB ${MARIADB_MIN}+."
 fi
 
 # ---------------------------------------------------------------------
@@ -262,7 +275,90 @@ done
 c_ok "Serviço iddmask-nlp ativo em ${URL}"
 
 # ---------------------------------------------------------------------
-# 8. Testes finais
+# 8. Aplicação PHP, configuração, esquema e worker
+# ---------------------------------------------------------------------
+install -d -m 0750 -o root -g "$APP_USER" "$APP_WEB" "$SQL_DIR"
+rsync -a --delete "${SRC_DIR}/app/" "${APP_WEB}/"
+rsync -a --delete "${SRC_DIR}/sql/" "${SQL_DIR}/"
+chown -R root:"$APP_USER" "$APP_WEB" "$SQL_DIR"
+find "$APP_WEB" "$SQL_DIR" -type d -exec chmod 0750 {} +
+find "$APP_WEB" "$SQL_DIR" -type f -exec chmod 0640 {} +
+install -d -m 0700 -o "$APP_USER" -g "$APP_USER" "$DATA_DIR" "$STORAGE_DIR"
+c_ok "Aplicação em ${APP_WEB}"
+
+NEW_MASTER=0
+if [ ! -f "$APP_INI" ]; then
+  MASTER=$(openssl rand -base64 32)
+  NLP_TOKEN=$(env_get "$NLP_ENV" SERVICE_TOKEN)
+  if [ "$WITH_MARIADB" -eq 1 ]; then
+    DBH=$(env_get "$DB_ENV" DB_HOST); DBP=$(env_get "$DB_ENV" DB_PORT)
+    DBN=$(env_get "$DB_ENV" DB_NAME); DBU=$(env_get "$DB_ENV" DB_USER); DBW=$(env_get "$DB_ENV" DB_PASS)
+  else
+    DBH="127.0.0.1"; DBP="3306"; DBN="iddmask"; DBU="iddmask"; DBW=""
+  fi
+  umask 027
+  cat > "$APP_INI" <<INI
+; IDDMask v${IDD_VERSION} — configuração da aplicação PHP
+; ATENÇÃO: master_key_1 cifra TODOS os dados. Sem ela os dados ficam
+; irrecuperáveis. Guarde uma cópia num local seguro, fora deste servidor.
+
+[db]
+host = ${DBH}
+port = ${DBP}
+name = ${DBN}
+user = ${DBU}
+pass = "${DBW}"
+
+[crypto]
+master_key_1 = "${MASTER}"
+current_version = 1
+
+[nlp]
+url = ${URL}
+token = ${NLP_TOKEN}
+
+[anthropic]
+api_url = https://api.anthropic.com
+api_version = 2023-06-01
+; Chave da plataforma (opcional): usada só por utilizadores sem chave própria
+; a quem o administrador a autorizou (user:platform <email> on).
+platform_key =
+default_model = claude-sonnet-5-5
+max_tokens = 4096
+timeout = 300
+
+[storage]
+dir = ${STORAGE_DIR}
+
+[app]
+max_upload_mb = 100
+search_top_k = 8
+INI
+  umask 022
+  c_ok "Configuração criada em ${APP_INI} (chave-mestra gerada)"
+  NEW_MASTER=1
+else
+  c_ok "Configuração existente mantida (${APP_INI})"
+fi
+chown root:"$APP_USER" "$APP_INI"
+chmod 0640 "$APP_INI"
+
+PHPCLI="runuser -u ${APP_USER} -- env IDDMASK_CONFIG=${APP_INI} IDDMASK_SQL_DIR=${SQL_DIR} php ${APP_WEB}/cli/iddmask.php"
+install -m 0644 "${SRC_DIR}/systemd/iddmask-worker.service" "$WORKER_UNIT"
+systemctl daemon-reload
+DB_SET=$(env_get "$APP_INI" pass | tr -d '"')
+if [ "$WITH_MARIADB" -eq 1 ] || [ -n "$DB_SET" ]; then
+  $PHPCLI migrate || die "Falha ao criar/atualizar o esquema da base de dados."
+  systemctl enable iddmask-worker >/dev/null 2>&1
+  systemctl restart iddmask-worker
+  c_ok "Worker iddmask-worker ativo"
+else
+  c_warn "Base de dados por configurar: preencher [db] em ${APP_INI}, depois:"
+  c_warn "  ${PHPCLI} migrate && systemctl enable --now iddmask-worker"
+fi
+
+# ---------------------------------------------------------------------
+# 9. Testes finais
 # ---------------------------------------------------------------------
 if [ "$RUN_TESTS" -eq 1 ]; then
   TOKEN=$(env_get "$NLP_ENV" SERVICE_TOKEN)
@@ -288,6 +384,11 @@ if [ "$RUN_TESTS" -eq 1 ]; then
       c_warn "Funções vetoriais indisponíveis no MariaDB"; FAIL=1
     fi
   fi
+  if systemctl is-enabled --quiet iddmask-worker 2>/dev/null; then
+    sleep 2
+    if systemctl is-active --quiet iddmask-worker; then c_ok "Worker em execução"
+    else c_warn "Worker parado (journalctl -u iddmask-worker)"; FAIL=1; fi
+  fi
   [ "$FAIL" -eq 0 ] || c_warn "Alguns testes falharam — rever as mensagens acima."
 fi
 
@@ -297,9 +398,19 @@ c_ok "IDDMask v${IDD_VERSION} instalado."
 cat <<EOF
 
   Serviço NLP:      ${URL}   (systemctl status iddmask-nlp)
-  Configuração:     ${NLP_ENV}   (SERVICE_TOKEN para o PHP)
-  Base de dados:    $( [ "$WITH_MARIADB" -eq 1 ] && echo "${DB_ENV}" || echo "externa (--no-mariadb)" )
-  Logs:             journalctl -u iddmask-nlp -f
-  Atualizar:        descompactar a nova versão e voltar a correr ./install.sh
+  Aplicação:        ${APP_WEB}
+  Worker:           systemctl status iddmask-worker
+  Configuração:     ${APP_INI}   (BD, chave-mestra, chave da plataforma)
+                    ${NLP_ENV}
+  Ficheiros:        ${STORAGE_DIR}   (sempre cifrados)
+  Logs:             journalctl -u iddmask-nlp -u iddmask-worker -f
+  Comandos:         ${PHPCLI} help
+  Primeiro admin:   ${PHPCLI} user:add <email> "<nome>" --admin
+  Atualizar:        git pull && sudo ./install.sh
 
 EOF
+
+if [ "$NEW_MASTER" -eq 1 ]; then
+  c_warn "Foi gerada uma chave-mestra nova em ${APP_INI}."
+  c_warn "Faça JÁ uma cópia de segurança desse ficheiro fora do servidor: sem ela os dados não se recuperam."
+fi
