@@ -1,0 +1,35 @@
+# IDDMask v1.1.0 — serviço NLP
+[Unit]
+Description=IDDMask NLP Service
+After=network-online.target ollama.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=iddmask
+Group=iddmask
+WorkingDirectory=/opt/iddmask/nlp-service
+EnvironmentFile=/etc/iddmask/nlp.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/bin/sh -c 'exec /opt/iddmask/venv/bin/uvicorn app.main:app --host "${BIND_HOST:-127.0.0.1}" --port "${BIND_PORT:-8090}" --workers "${WORKERS:-2}" --no-access-log'
+Restart=on-failure
+RestartSec=5
+TimeoutStartSec=180
+
+# Endurecimento
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

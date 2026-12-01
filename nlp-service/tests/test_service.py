@@ -1,0 +1,160 @@
+"""
+IDDMask NLP Service v1.1.0 — testes
+Correr:  SPACY_MODEL=pt_core_news_sm SERVICE_TOKEN=teste pytest -q
+"""
+import io
+import os
+
+os.environ.setdefault("SERVICE_TOKEN", "teste")
+os.environ.setdefault("SPACY_MODEL", "pt_core_news_sm")
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app.chunker import chunk  # noqa: E402
+from app.detect import detect, normalize  # noqa: E402
+from app.main import app  # noqa: E402
+from app.validators import valid_cc, valid_iban, valid_luhn, valid_nib, valid_nif, valid_niss  # noqa: E402
+
+H = {"X-Service-Token": "teste"}
+
+
+def _types(ents):
+    return {(e["type"], e["text"]) for e in ents}
+
+
+def test_validators():
+    assert valid_nif("123456789")
+    assert not valid_nif("123456788")
+    assert valid_niss("12345678902")
+    assert valid_cc("00000000 0 ZZ4")
+    assert valid_iban("PT50 0002 0123 1234 5678 9015 4")
+    assert valid_nib("0002 0123 12345678901 54")
+    assert valid_luhn("4111 1111 1111 1111")
+
+
+def test_patterns():
+    txt = (
+        "NIF 123456789, NISS 12345678902, CC 00000000 0 ZZ4.\n"
+        "IBAN PT50 0002 0123 1234 5678 9015 4 PARA pagamento. Cartão 4111 1111 1111 1111.\n"
+        "Email Joao.Silva@Exemplo.pt, tel. +351 912 345 678, servidor 192.168.1.10.\n"
+        "Viatura AA-12-BC, código postal 3830-123."
+    )
+    ents = detect([txt], types=["NIF", "NISS", "CC", "IBAN", "CARTAO_PAGAMENTO", "EMAIL", "TELEFONE",
+                                "IP", "MATRICULA", "CODIGO_POSTAL"])[0]
+    found = _types(ents)
+    assert ("NIF", "123456789") in found
+    assert ("NISS", "12345678902") in found
+    assert ("CC", "00000000 0 ZZ4") in found
+    assert ("IBAN", "PT50 0002 0123 1234 5678 9015 4") in found
+    assert ("CARTAO_PAGAMENTO", "4111 1111 1111 1111") in found
+    assert ("EMAIL", "Joao.Silva@Exemplo.pt") in found
+    assert ("TELEFONE", "+351 912 345 678") in found
+    assert ("IP", "192.168.1.10") in found
+    assert ("MATRICULA", "AA-12-BC") in found
+    assert ("CODIGO_POSTAL", "3830-123") in found
+
+
+def test_nif_vs_phone_context():
+    a = detect(["Contribuinte n.º 123456789"], types=["NIF", "TELEFONE"])[0]
+    assert a[0]["type"] == "NIF"
+    b = detect(["Telemóvel: 912 345 678"], types=["NIF", "TELEFONE"])[0]
+    assert b[0]["type"] == "TELEFONE"
+
+
+def test_date_not_plate():
+    assert detect(["Data: 12-03-24"], types=["MATRICULA"])[0] == []
+
+
+def test_address():
+    ents = detect(["Morada: Rua Dr. António José de Almeida, n.º 25, 2.º Esq., 3830-123 Gafanha"],
+                  types=["MORADA", "CODIGO_POSTAL"])[0]
+    found = _types(ents)
+    assert ("MORADA", "Rua Dr. António José de Almeida, n.º 25, 2.º Esq") in found
+    assert ("CODIGO_POSTAL", "3830-123") in found
+
+
+def test_ner_and_propagation():
+    texts = ["O contrato foi celebrado entre João Pereira e a empresa.",
+             "Mais tarde, João Pereira assinou o aditamento."]
+    res = detect(texts, types=["PESSOA"])
+    assert ("PESSOA", "João Pereira") in _types(res[0])
+    assert ("PESSOA", "João Pereira") in _types(res[1])
+
+
+def test_always_never():
+    res = detect(["Projeto Atlântida da empresa Gamma."],
+                 types=["PESSOA"], always=[{"term": "atlântida", "type": None}], never=["Gamma"])[0]
+    assert ("TERMO", "Atlântida") in _types(res)
+    assert all(e["text"] != "Gamma" for e in res)
+
+
+def test_normalize():
+    assert normalize("TELEFONE", "+351 912 345 678") == "912345678"
+    assert normalize("IBAN", "0002 0123 12345678901 54") == "PT50000201231234567890154"
+    assert normalize("PESSOA", "JOÃO  Pereira") == "joão pereira"
+
+
+def test_chunker_pages_and_tokens():
+    pages = [{"page": 1, "text": ("Parágrafo [PESSOA_1] " * 60).strip()},
+             {"page": 2, "text": ("Outro texto [NIF_1] aqui. " * 80).strip()}]
+    ch = chunk(pages, target_words=100, overlap_words=20)
+    assert len(ch) >= 3
+    assert ch[0]["page_from"] == 1
+    assert ch[-1]["page_to"] == 2
+    for c in ch:
+        assert c["words"] <= 100
+        for w in c["text"].split():
+            if "[" in w:
+                assert w.startswith("[") and "]" in w
+
+
+def test_api_auth_and_extract():
+    client = TestClient(app)
+    assert client.get("/types").status_code == 401
+    assert client.get("/types", headers=H).status_code == 200
+    data = "Cliente: Maria Fernandes\nNIF 123456789\n".encode()
+    r = client.post("/extract", headers=H, files={"file": ("doc.txt", io.BytesIO(data), "text/plain")})
+    assert r.status_code == 200
+    j = r.json()
+    assert j["page_count"] == 1 and "123456789" in j["pages"][0]["text"]
+    r = client.post("/detect", headers=H, json={"texts": [j["pages"][0]["text"]]})
+    assert r.status_code == 200
+    assert any(e["type"] == "NIF" for e in r.json()["results"][0])
+    r = client.post("/extract", headers=H, files={"file": ("x.exe", io.BytesIO(b"MZ"), "application/octet-stream")})
+    assert r.status_code == 415
+
+
+def test_pdf_strip_repeated(tmp_path):
+    import fitz
+    from app.extract import extract
+    doc = fitz.open()
+    for i in range(5):
+        p = doc.new_page()
+        p.insert_text((50, 50), "EMPRESA EXEMPLO LDA - Confidencial")
+        p.insert_text((50, 100), f"Clausula {i + 1}: texto do contrato.")
+        p.insert_text((50, 800), f"Pagina {i + 1} de 5")
+    f = tmp_path / "t.pdf"
+    doc.save(str(f))
+    r = extract(str(f), "t.pdf", ocr_mode="off")
+    assert r["removed_repeated_lines"] == 10
+    assert r["pages"][2]["text"] == "Clausula 3: texto do contrato."
+
+
+def test_embed_dims_check(monkeypatch):
+    import httpx
+    from app import embed as emb
+
+    def handler(request):
+        n = len(__import__("json").loads(request.content)["input"])
+        return httpx.Response(200, json={"embeddings": [[0.1] * 1024 for _ in range(n)]})
+
+    real = httpx.Client
+    monkeypatch.setattr(emb.httpx, "Client", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+    out = emb.embed(["a"] * 20)
+    assert out["dims"] == 1024 and len(out["embeddings"]) == 20
+    monkeypatch.setattr(emb.config, "EMBED_DIMS", 768)
+    try:
+        emb.embed(["a"])
+        assert False
+    except emb.EmbedError:
+        pass

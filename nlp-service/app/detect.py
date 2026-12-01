@@ -1,0 +1,402 @@
+"""
+IDDMask NLP Service v1.1.0
+Deteção de dados sensíveis em texto português.
+
+Fontes de deteção (por ordem de prioridade):
+  4  termos "always" do projeto (lista de termos a mascarar sempre)
+  3  padrões com validação (NIF, NISS, CC, IBAN/NIB, cartão, email, IP, telefone)
+  2  padrões sem validação forte (morada, código postal, matrícula)
+  1  NER spaCy (pessoas, organizações, locais)
+
+Conflitos: ganha a prioridade mais alta, depois o trecho mais longo, depois a pontuação.
+Este módulo só DETETA. O mascaramento (tokens, mapa cifrado) é feito no PHP.
+"""
+from __future__ import annotations
+
+import ipaddress
+import re
+import threading
+import unicodedata
+from dataclasses import dataclass, asdict
+
+from . import config
+from .validators import (
+    only_digits, valid_cc, valid_iban, valid_luhn, valid_nib, valid_nif, valid_niss,
+)
+
+ALL_TYPES = [
+    "PESSOA", "ORGANIZACAO", "LOCAL", "MORADA", "CODIGO_POSTAL", "NIF", "NISS", "CC",
+    "IBAN", "CARTAO_PAGAMENTO", "TELEFONE", "EMAIL", "MATRICULA", "IP", "TERMO",
+]
+
+NER_TYPES = {"PESSOA", "ORGANIZACAO", "LOCAL"}
+SPACY_LABELS = {"PER": "PESSOA", "ORG": "ORGANIZACAO", "LOC": "LOCAL"}
+
+
+@dataclass
+class Entity:
+    text_index: int
+    start: int
+    end: int
+    text: str
+    type: str
+    score: float
+    source: str          # always | pattern | ner | propagated
+    priority: int
+    normalized: str = ""
+
+    def length(self) -> int:
+        return self.end - self.start
+
+    def public(self) -> dict:
+        d = asdict(self)
+        d.pop("priority")
+        d.pop("text_index")
+        return d
+
+
+# --------------------------------------------------------------------------- #
+# spaCy (carregado uma vez por processo)
+# --------------------------------------------------------------------------- #
+_nlp = None
+_nlp_lock = threading.Lock()
+
+
+def get_nlp():
+    global _nlp
+    if _nlp is None:
+        with _nlp_lock:
+            if _nlp is None:
+                import spacy
+                nlp = spacy.load(config.SPACY_MODEL)
+                keep = {"tok2vec", "ner"}
+                nlp.select_pipes(disable=[p for p in nlp.pipe_names if p not in keep])
+                nlp.max_length = max(nlp.max_length, config.MAX_DETECT_CHARS + 1000)
+                _nlp = nlp
+    return _nlp
+
+
+# --------------------------------------------------------------------------- #
+# Padrões
+# --------------------------------------------------------------------------- #
+UP = "A-ZÀ-ÖØ-Ý"          # maiúsculas (incl. acentuadas)
+WORDCH = r"\wºª'’.\-"
+
+RE_EMAIL = re.compile(r"(?<![\w.+\-])[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}(?![\w\-])")
+
+RE_IBAN_COMPACT = re.compile(r"(?<![A-Za-z0-9])[A-Z]{2}\d{2}[A-Z0-9]{11,30}(?![A-Za-z0-9])")
+RE_IBAN_GROUPED = re.compile(r"(?<![A-Za-z0-9])[A-Z]{2}\d{2}(?:[ ][A-Z0-9]{4}){2,7}(?:[ ][A-Z0-9]{1,4})?(?![A-Za-z0-9])")
+RE_NIB = re.compile(r"(?<![\d])\d{4}[ .]?\d{4}[ .]?\d{11}[ .]?\d{2}(?![\d])")
+
+RE_CARD = re.compile(r"(?<![\d])[3-6]\d{3}(?:[ \-]?\d){9,15}(?![\d])")
+
+RE_NIF = re.compile(r"(?<![\w])(?:PT[ ]?)?(\d{3}[ .]?\d{3}[ .]?\d{3})(?![\d])")
+RE_NISS = re.compile(r"(?<![\d])[12]\d{10}(?![\d])")
+RE_CC = re.compile(r"(?<![\w])\d{8}[ ]?\d[ ]?[A-Z0-9]{2}[ ]?\d(?![\w])")
+
+RE_PHONE_PT = re.compile(
+    r"(?<![\w+])((?:\+|00)351[ .\-]?)?((?:9[1236]\d|2\d{2}|30\d|70[78]|80[08])(?:[ .\-]?\d{3}){2})(?![\d])"
+)
+RE_PHONE_INTL = re.compile(r"(?<![\w+])\+(?!351)\d{1,3}(?:[ .\-]?\d){7,13}(?![\d])")
+
+RE_POSTAL = re.compile(r"(?<![\d\-])\d{4}-\d{3}(?![\d\-])")
+
+RE_PLATE = re.compile(r"(?<![\w\-])([A-Z]{2}|\d{2})-([A-Z]{2}|\d{2})-([A-Z]{2}|\d{2})(?![\w\-])")
+_PLATE_OK = {("L", "D", "D"), ("D", "D", "L"), ("D", "L", "D"), ("L", "D", "L")}
+
+RE_IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?!\.?\d)")
+RE_IPV6 = re.compile(r"(?<![\w:])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![\w:])")
+
+_STREET = (
+    r"(?i:rua|r\.|avenida|av\.|av|travessa|tv\.|largo|praça|praca|pç\.|estrada|beco|calçada|calcada|"
+    r"alameda|urbanização|urbanizacao|urb\.|bairro|lugar|rotunda|caminho|quinta|praceta|parque|"
+    r"zona industrial|z\.\s?i\.)"
+)
+RE_ADDRESS = re.compile(
+    r"(?<![\w])" + _STREET +
+    rf"(?:\s+(?:(?:d[aeo]s?|e|de)\s+)?[{UP}0-9][{WORDCH}]*)+"
+    r"(?:\s*,?\s*(?:n\.?\s?º|nº|n\.|número|numero|no\.)?\s*\d{1,5}[A-Za-z]?(?![\d\-])"
+    r"(?:\s*,?\s*\d{1,2}\s*\.?\s*º\s*(?:(?i:esq|dto|dt|frt|frente|direito|esquerdo)\.?)?)?)?"
+)
+
+RE_NIF_CTX = re.compile(r"(?i)(nif|nipc|contribuinte|n\.?\s?i\.?\s?f|tax\s?id|vat)")
+RE_PHONE_CTX = re.compile(r"(?i)(tel|telef|telem|tlm|tlf|móvel|movel|fax|contacto|phone|ligar|whatsapp)")
+
+_TITLES = re.compile(
+    r"^(?:(?:Exm[oa]s?\.?|Ex\.?m[oa]s?\.?|Sr\.?|Sra\.?|Srs\.?|Senhor[a]?|Dr\.?|Dra\.?|Dr\.ª|Eng\.?|Enga\.?|Eng\.ª|"
+    r"Prof\.?|Prof\.ª|Profª|Arq\.?|D\.)\s+)+"
+)
+
+# Termos que o NER confunde com nomes/locais/organizações em documentos portugueses
+_NER_STOP = {
+    "exmo", "exma", "exmos", "senhor", "senhora", "requerente", "requerido", "requerida", "autor", "autora",
+    "réu", "ré", "arguido", "arguida", "tribunal", "artigo", "cláusula", "clausula", "contrato", "outorgante",
+    "primeiro outorgante", "segundo outorgante", "terceiro outorgante", "cliente", "fornecedor", "anexo",
+    "assunto", "data", "nif", "nipc", "niss", "iban", "nib", "swift", "bic", "iva", "lda", "lda.", "s.a.",
+    "unipessoal", "dr", "dra", "eng", "enga", "prof", "sr", "sra", "telemóvel", "telemovel", "telefone",
+    "email", "e-mail", "morada", "sede", "código postal", "codigo postal", "localidade", "considerando",
+    "parágrafo", "paragrafo", "alínea", "alinea", "número", "numero", "página", "pagina", "total", "subtotal",
+}
+
+
+# --------------------------------------------------------------------------- #
+# Normalização (usada no PHP para o HMAC do valor -> mesmo token)
+# --------------------------------------------------------------------------- #
+def normalize(etype: str, value: str) -> str:
+    v = unicodedata.normalize("NFC", value).strip()
+    if etype in {"NIF", "NISS", "CARTAO_PAGAMENTO"}:
+        return only_digits(v)
+    if etype == "TELEFONE":
+        d = only_digits(v)
+        if d.startswith("00351"):
+            d = d[5:]
+        elif d.startswith("351") and len(d) == 12:
+            d = d[3:]
+        return d
+    if etype == "IBAN":
+        s = re.sub(r"[\s.]", "", v).upper()
+        if s.isdigit() and len(s) == 21:      # NIB -> IBAN PT
+            s = "PT50" + s
+        return s
+    if etype == "CC":
+        return re.sub(r"\s", "", v).upper()
+    if etype == "EMAIL":
+        return v.lower()
+    if etype == "MATRICULA":
+        return v.upper()
+    if etype == "IP":
+        try:
+            return str(ipaddress.ip_address(v))
+        except ValueError:
+            return v
+    return re.sub(r"\s+", " ", v).casefold()
+
+
+# --------------------------------------------------------------------------- #
+# Detetores
+# --------------------------------------------------------------------------- #
+def _ctx_before(text: str, start: int, n: int = 30) -> str:
+    return text[max(0, start - n):start]
+
+
+def _patterns(ti: int, text: str, types: set[str]) -> list[Entity]:
+    out: list[Entity] = []
+
+    def add(m_start, m_end, etype, score, prio):
+        if etype in types:
+            out.append(Entity(ti, m_start, m_end, text[m_start:m_end], etype, round(score, 3), "pattern", prio))
+
+    if "EMAIL" in types:
+        for m in RE_EMAIL.finditer(text):
+            add(m.start(), m.end(), "EMAIL", 0.95, 3)
+
+    if "IBAN" in types:
+        for m in RE_IBAN_COMPACT.finditer(text):
+            if valid_iban(m.group()):
+                add(m.start(), m.end(), "IBAN", 0.99, 3)
+        for m in RE_IBAN_GROUPED.finditer(text):
+            cand = m.group()
+            # se o grupo final "comeu" uma palavra a seguir, vai cortando grupos
+            while len(cand.replace(" ", "")) >= 15 and not valid_iban(cand):
+                if " " not in cand:
+                    break
+                cand = cand.rsplit(" ", 1)[0]
+            if valid_iban(cand):
+                add(m.start(), m.start() + len(cand), "IBAN", 0.99, 3)
+        for m in RE_NIB.finditer(text):
+            if valid_nib(m.group()):
+                add(m.start(), m.end(), "IBAN", 0.97, 3)
+
+    if "CARTAO_PAGAMENTO" in types:
+        for m in RE_CARD.finditer(text):
+            if valid_luhn(m.group()):
+                add(m.start(), m.end(), "CARTAO_PAGAMENTO", 0.9, 3)
+
+    if "CC" in types:
+        for m in RE_CC.finditer(text):
+            if valid_cc(m.group()):
+                add(m.start(), m.end(), "CC", 0.97, 3)
+
+    if "NISS" in types:
+        for m in RE_NISS.finditer(text):
+            if valid_niss(m.group()):
+                score = 0.9 + (0.08 if re.search(r"(?i)(niss|seg\.?\s?social|segurança social)", _ctx_before(text, m.start())) else 0)
+                add(m.start(), m.end(), "NISS", score, 3)
+
+    if "NIF" in types:
+        for m in RE_NIF.finditer(text):
+            digits_part = m.group(1)
+            if not valid_nif(digits_part):
+                continue
+            score = 0.85
+            if RE_NIF_CTX.search(_ctx_before(text, m.start())):
+                score += 0.3
+            if re.fullmatch(r"\d{9}", digits_part):
+                score += 0.05
+            if m.group().upper().startswith("PT"):
+                score += 0.1
+            add(m.start(), m.end(), "NIF", score, 3)
+
+    if "TELEFONE" in types:
+        for m in RE_PHONE_PT.finditer(text):
+            number = m.group(2)
+            score = 0.8 if number[0] == "9" else 0.7
+            if m.group(1):
+                score += 0.3
+            if re.search(r"[ .\-]", number):
+                score += 0.1
+            if RE_PHONE_CTX.search(_ctx_before(text, m.start())):
+                score += 0.3
+            add(m.start(), m.end(), "TELEFONE", score, 3)
+        for m in RE_PHONE_INTL.finditer(text):
+            add(m.start(), m.end(), "TELEFONE", 0.85, 3)
+
+    if "IP" in types:
+        for m in RE_IPV4.finditer(text):
+            try:
+                ipaddress.IPv4Address(m.group())
+                add(m.start(), m.end(), "IP", 0.85, 3)
+            except ValueError:
+                pass
+        for m in RE_IPV6.finditer(text):
+            s = m.group()
+            if s.count(":") < 2 or len(s) < 6:
+                continue
+            try:
+                ipaddress.IPv6Address(s)
+                add(m.start(), m.end(), "IP", 0.85, 3)
+            except ValueError:
+                pass
+
+    if "CODIGO_POSTAL" in types:
+        for m in RE_POSTAL.finditer(text):
+            add(m.start(), m.end(), "CODIGO_POSTAL", 0.7, 2)
+
+    if "MATRICULA" in types:
+        for m in RE_PLATE.finditer(text):
+            shape = tuple("D" if g.isdigit() else "L" for g in m.groups())
+            if shape in _PLATE_OK:
+                add(m.start(), m.end(), "MATRICULA", 0.8, 2)
+
+    if "MORADA" in types:
+        for m in RE_ADDRESS.finditer(text):
+            s, e = m.start(), m.end()
+            while e > s and text[e - 1] in " ,.;:-":
+                e -= 1
+            if e - s >= 6:
+                add(s, e, "MORADA", 0.7, 2)
+
+    return out
+
+
+def _ner(texts: list[str], types: set[str]) -> list[Entity]:
+    wanted = {lbl for lbl, t in SPACY_LABELS.items() if t in types}
+    if not wanted:
+        return []
+    nlp = get_nlp()
+    out: list[Entity] = []
+    for ti, doc in enumerate(nlp.pipe(texts, batch_size=8)):
+        for ent in doc.ents:
+            if ent.label_ not in wanted:
+                continue
+            etype = SPACY_LABELS[ent.label_]
+            s, e = ent.start_char, ent.end_char
+            frag = texts[ti][s:e]
+            if etype == "PESSOA":
+                m = _TITLES.match(frag)
+                if m:
+                    s += m.end()
+            while e > s and texts[ti][e - 1] in " ,.;:-–—\"'»)":
+                e -= 1
+            while s < e and texts[ti][s] in " ,.;:-–—\"'«(":
+                s += 1
+            value = texts[ti][s:e]
+            if len(value) < 3 or not re.search(rf"[{UP}]", value):
+                continue
+            if "\n" in value:
+                continue
+            if value.casefold().rstrip(".") in _NER_STOP or value.casefold() in _NER_STOP:
+                continue
+            if etype in ("PESSOA", "LOCAL") and len(value.split()) == 1 and value.isupper():
+                continue  # palavras isoladas em maiúsculas são quase sempre títulos ou siglas
+            if etype == "ORGANIZACAO" and len(value.split()) == 1 and value.isupper() and len(value) <= 2:
+                continue
+            score = 0.6 if etype == "PESSOA" else 0.5
+            out.append(Entity(ti, s, e, value, etype, score, "ner", 1))
+    return out
+
+
+def _always(texts: list[str], always: list[dict]) -> list[Entity]:
+    out: list[Entity] = []
+    for item in always:
+        term = (item.get("term") or "").strip()
+        if len(term) < 2:
+            continue
+        etype = (item.get("type") or "TERMO").upper()
+        if etype not in ALL_TYPES:
+            etype = "TERMO"
+        rx = re.compile(r"(?<![\w])" + re.escape(term) + r"(?![\w])", re.IGNORECASE)
+        for ti, text in enumerate(texts):
+            for m in rx.finditer(text):
+                out.append(Entity(ti, m.start(), m.end(), m.group(), etype, 1.0, "always", 4))
+    return out
+
+
+def _propagate(texts: list[str], found: list[Entity]) -> list[Entity]:
+    """Garante que um nome detetado pelo NER é apanhado em TODAS as ocorrências."""
+    seen = {}
+    for e in found:
+        if e.type in NER_TYPES and e.source == "ner" and len(e.text) >= 3:
+            seen.setdefault((e.text, e.type), e.score)
+    out: list[Entity] = []
+    for (value, etype), score in seen.items():
+        rx = re.compile(r"(?<![\w])" + re.escape(value) + r"(?![\w])")
+        for ti, text in enumerate(texts):
+            for m in rx.finditer(text):
+                out.append(Entity(ti, m.start(), m.end(), value, etype, round(score - 0.05, 3), "propagated", 1))
+    return out
+
+
+def _resolve(cands: list[Entity]) -> list[Entity]:
+    by_text: dict[int, list[Entity]] = {}
+    for c in cands:
+        by_text.setdefault(c.text_index, []).append(c)
+    result: list[Entity] = []
+    for ti, items in by_text.items():
+        items.sort(key=lambda e: (-e.priority, -e.length(), -e.score, e.start))
+        taken: list[tuple[int, int]] = []
+        for e in items:
+            if any(e.start < te and ts < e.end for ts, te in taken):
+                continue
+            taken.append((e.start, e.end))
+            result.append(e)
+    result.sort(key=lambda e: (e.text_index, e.start))
+    return result
+
+
+def detect(texts: list[str], types: list[str] | None = None,
+           always: list[dict] | None = None, never: list[str] | None = None,
+           min_score: float = 0.0) -> list[list[dict]]:
+    active = {t.upper() for t in (types or config.DEFAULT_TYPES)} & set(ALL_TYPES)
+    never_set = {n.strip().casefold() for n in (never or []) if n and n.strip()}
+
+    cands: list[Entity] = []
+    cands += _always(texts, always or [])
+    for ti, text in enumerate(texts):
+        cands += _patterns(ti, text, active)
+    ner_found = _ner(texts, active)
+    cands += ner_found
+    cands += _propagate(texts, ner_found)
+
+    cands = [
+        c for c in cands
+        if c.text.strip().casefold() not in never_set and (c.source == "always" or c.score >= min_score)
+    ]
+
+    resolved = _resolve(cands)
+    out: list[list[dict]] = [[] for _ in texts]
+    for e in resolved:
+        e.score = min(e.score, 1.0)
+        e.normalized = normalize(e.type, e.text)
+        out[e.text_index].append(e.public())
+    return out
