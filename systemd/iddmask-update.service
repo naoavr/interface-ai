@@ -1,0 +1,10 @@
+# IDDMask v1.4.0 — executa o pedido de atualização feito na Administração
+[Unit]
+Description=IDDMask atualização (pedido da Administração)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/iddmask/update.sh process-request
+TimeoutStartSec=3600

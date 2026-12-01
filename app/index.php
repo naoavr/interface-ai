@@ -1,6 +1,6 @@
 <?php
 /**
- * IDDMask v1.3.0 — ponto de entrada web (raiz do projeto)
+ * IDDMask v1.4.0 — ponto de entrada web (raiz do projeto)
  * O nginx encaminha para aqui tudo o que não é ficheiro de /assets.
  */
 declare(strict_types=1);
@@ -57,6 +57,9 @@ $routes = [
     ['POST', '#^/rules$#',                    fn() => $pages->ruleAdd()],
     ['POST', '#^/rules/(\d+)/delete$#',       fn($id) => $pages->ruleDelete((int) $id)],
     ['GET',  '#^/admin$#',                    fn() => $pages->admin()],
+    ['GET',  '#^/admin/updates$#',            fn() => $pages->updates()],
+    ['GET',  '#^/admin/updates/status$#',     fn() => $pages->updatesStatus()],
+    ['POST', '#^/admin/updates/(check|apply|auto)$#', fn($a) => $pages->updatesAction($a)],
     ['POST', '#^/admin/users$#',              fn() => $pages->adminUserCreate()],
     ['POST', '#^/admin/users/(\d+)/(toggle|platform|password|delete)$#', fn($id, $a) => $pages->adminUserAction((int) $id, $a)],
 ];

@@ -6,6 +6,7 @@ use IDDMask\Web\View as V;
 <main class="main">
   <div class="page-head">
     <div><div class="crumbs">Gestão de contas — sem acesso a projetos ou documentos</div><h1>Administração</h1></div>
+    <div class="actions"><a class="btn" href="/admin/updates">Atualizações</a></div>
   </div>
 
   <div class="grid2">

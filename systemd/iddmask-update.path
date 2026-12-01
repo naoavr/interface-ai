@@ -1,0 +1,10 @@
+# IDDMask v1.4.0 — vigia os pedidos de atualização da Administração
+[Unit]
+Description=IDDMask pedidos de atualização
+
+[Path]
+PathExists=/var/lib/iddmask/update-request/request
+Unit=iddmask-update.service
+
+[Install]
+WantedBy=multi-user.target

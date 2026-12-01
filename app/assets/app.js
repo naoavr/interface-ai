@@ -1,4 +1,4 @@
-/* IDDMask v1.3.0 — comportamento da interface (sem dependências) */
+/* IDDMask v1.4.0 — comportamento da interface (sem dependências) */
 (function () {
   'use strict';
   var csrf = document.body.getAttribute('data-csrf') || '';
@@ -185,6 +185,19 @@
         row.querySelector('input').focus();
       });
     }
+  }
+
+  // ---------------------------------------------------------------- atualizações
+  var upd = $('.js-upd');
+  if (upd && upd.getAttribute('data-busy') === '1') {
+    setInterval(function () {
+      fetch('/admin/updates/status', { headers: { 'Accept': 'application/json' }, credentials: 'same-origin' })
+        .then(function (r) { return r.json(); })
+        .then(function (j) {
+          var busyNow = j.pending || (j.status && (j.status.state === 'running' || j.status.state === 'rolling_back'));
+          if (!busyNow) { window.location.reload(); }
+        }).catch(function () { /* a plataforma pode estar a reiniciar */ });
+    }, 5000);
   }
 
   // ---------------------------------------------------------------- conversa

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =====================================================================
-# IDDMask v1.3.0 — instalação nativa (sem Docker)
+# IDDMask v1.4.0 — instalação nativa (sem Docker)
 #
 # Suportado: Debian 12 / 13, Ubuntu 22.04 / 24.04 (x86_64), numa VM dedicada.
 # Pode ser executado várias vezes: atualiza o código e as dependências e
@@ -14,10 +14,14 @@
 #   sudo ./install.sh --web-listen 127.0.0.1:8080   onde o nginx escuta (omissão: 127.0.0.1:8080)
 #   sudo ./install.sh --trust-proxy 10.0.0.9        IP do cloudflared, se correr noutra máquina
 #   sudo ./install.sh --cloudflare-token <token>    instala o cloudflared com o token do túnel
+#   sudo ./install.sh --strict          termina com erro se algum teste final falhar (usado nas atualizações)
+#
+# As opções usadas (exceto o token) ficam em /etc/iddmask/install.conf e são
+# reaplicadas nas atualizações automáticas a partir do GitHub (update.sh).
 # =====================================================================
 set -euo pipefail
 
-IDD_VERSION="1.3.0"
+IDD_VERSION="1.4.0"
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 APP_USER="iddmask"
@@ -46,6 +50,8 @@ RUN_TESTS=1
 WEB_LISTEN="127.0.0.1:8080"
 TRUST_PROXY=()
 CF_TOKEN=""
+STRICT=0
+SAVE_ARGS=""
 
 # ---------------------------------------------------------------------
 c_ok()   { printf '\033[1;32m[ok]\033[0m %s\n' "$*"; }
@@ -58,17 +64,18 @@ env_get() { grep -E "^$2=" "$1" 2>/dev/null | tail -n1 | cut -d= -f2- || true; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --no-mariadb) WITH_MARIADB=0 ;;
-    --bind) shift; BIND="${1:-}"; [ -n "$BIND" ] || die "--bind precisa de um IP" ;;
-    --bind=*) BIND="${1#--bind=}" ;;
+    --no-mariadb) WITH_MARIADB=0; SAVE_ARGS="${SAVE_ARGS} --no-mariadb" ;;
+    --bind) shift; BIND="${1:-}"; [ -n "$BIND" ] || die "--bind precisa de um IP"; SAVE_ARGS="${SAVE_ARGS} --bind=${BIND}" ;;
+    --bind=*) BIND="${1#--bind=}"; SAVE_ARGS="${SAVE_ARGS} --bind=${BIND}" ;;
+    --strict) STRICT=1 ;;
     --skip-tests) RUN_TESTS=0 ;;
-    --web-listen) shift; WEB_LISTEN="${1:-}"; [ -n "$WEB_LISTEN" ] || die "--web-listen precisa de ip:porta" ;;
-    --web-listen=*) WEB_LISTEN="${1#--web-listen=}" ;;
-    --trust-proxy) shift; [ -n "${1:-}" ] || die "--trust-proxy precisa de um IP"; TRUST_PROXY+=("$1") ;;
-    --trust-proxy=*) TRUST_PROXY+=("${1#--trust-proxy=}") ;;
+    --web-listen) shift; WEB_LISTEN="${1:-}"; [ -n "$WEB_LISTEN" ] || die "--web-listen precisa de ip:porta"; SAVE_ARGS="${SAVE_ARGS} --web-listen=${WEB_LISTEN}" ;;
+    --web-listen=*) WEB_LISTEN="${1#--web-listen=}"; SAVE_ARGS="${SAVE_ARGS} --web-listen=${WEB_LISTEN}" ;;
+    --trust-proxy) shift; [ -n "${1:-}" ] || die "--trust-proxy precisa de um IP"; TRUST_PROXY+=("$1"); SAVE_ARGS="${SAVE_ARGS} --trust-proxy=$1" ;;
+    --trust-proxy=*) TRUST_PROXY+=("${1#--trust-proxy=}"); SAVE_ARGS="${SAVE_ARGS} --trust-proxy=${1#--trust-proxy=}" ;;
     --cloudflare-token) shift; CF_TOKEN="${1:-}"; [ -n "$CF_TOKEN" ] || die "--cloudflare-token precisa do token" ;;
     --cloudflare-token=*) CF_TOKEN="${1#--cloudflare-token=}" ;;
-    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
     *) die "Opção desconhecida: $1" ;;
   esac
   shift
@@ -105,7 +112,7 @@ apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
   python3 python3-venv python3-pip curl ca-certificates gnupg openssl zstd rsync \
   tesseract-ocr tesseract-ocr-por tesseract-ocr-eng \
-  php-cli php-fpm php-mysql php-curl php-mbstring php-intl nginx >/dev/null
+  php-cli php-fpm php-mysql php-curl php-mbstring php-intl nginx git openssh-client >/dev/null
 c_ok "Pacotes do sistema"
 
 PYV=$(python3 -c 'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")')
@@ -417,7 +424,47 @@ if [ -n "$CF_TOKEN" ]; then
 fi
 
 # ---------------------------------------------------------------------
-# 10. Testes finais
+# 10. Atualizações a partir do GitHub (tags vX.Y.Z)
+# ---------------------------------------------------------------------
+UPD_STATE="/var/lib/iddmask-update"
+UPD_REQ="${DATA_DIR}/update-request"
+install -d -m 0750 -o root -g "$APP_USER" "$UPD_STATE"
+install -d -m 0700 -o root -g root "${UPD_STATE}/backups"
+install -d -m 0750 -o "$APP_USER" -g "$APP_USER" "$UPD_REQ"
+install -m 0750 -o root -g root "${SRC_DIR}/update.sh" "${APP_ROOT}/update.sh"
+
+if [ ! -f "${CONF_DIR}/update.conf" ]; then
+  cat > "${CONF_DIR}/update.conf" <<UPC
+# IDDMask — origem das atualizações (só tags vX.Y.Z)
+REPO=git@github.com:naoavr/interface-ai.git
+# horas (hora local) em que a atualização automática pode correr, se estiver ligada
+AUTO_HOURS="2 3 4 5"
+UPC
+  chmod 0640 "${CONF_DIR}/update.conf"
+fi
+if [ ! -f "${CONF_DIR}/deploy_key" ]; then
+  ssh-keygen -q -t ed25519 -N "" -C "iddmask-deploy@$(hostname)" -f "${CONF_DIR}/deploy_key"
+  chmod 0600 "${CONF_DIR}/deploy_key"
+  NEW_DEPLOY_KEY=1
+else
+  NEW_DEPLOY_KEY=0
+fi
+# chave publicada pelo GitHub (docs: GitHub's SSH key fingerprints)
+echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" > "${CONF_DIR}/github_known_hosts"
+install -m 0640 -o root -g "$APP_USER" "${CONF_DIR}/deploy_key.pub" "${UPD_STATE}/deploy_key.pub"
+echo "INSTALL_ARGS=\"${SAVE_ARGS# }\"" > "${CONF_DIR}/install.conf"
+chmod 0600 "${CONF_DIR}/install.conf"
+
+for u in iddmask-update.service iddmask-update.path iddmask-update-check.service iddmask-update-check.timer; do
+  install -m 0644 "${SRC_DIR}/systemd/${u}" "/etc/systemd/system/${u}"
+done
+systemctl daemon-reload
+systemctl enable --now iddmask-update.path >/dev/null 2>&1
+systemctl enable --now iddmask-update-check.timer >/dev/null 2>&1
+c_ok "Atualizações pelo GitHub configuradas (Administração > Atualizações)"
+
+# ---------------------------------------------------------------------
+# 11. Testes finais
 # ---------------------------------------------------------------------
 if [ "$RUN_TESTS" -eq 1 ]; then
   TOKEN=$(env_get "$NLP_ENV" SERVICE_TOKEN)
@@ -452,8 +499,15 @@ if [ "$RUN_TESTS" -eq 1 ]; then
   [ "$CODE" = "200" ] && c_ok "Interface web responde" || { c_warn "Interface web: HTTP ${CODE} (ver /var/log/iddmask/php-error.log)"; FAIL=1; }
   CODE=$(curl -s -o /dev/null -w '%{http_code}' "${WEB_URL}/lib/Config.php" || true)
   [ "$CODE" = "404" ] && c_ok "Código interno não exposto" || { c_warn "/lib/ acessível (HTTP ${CODE})"; FAIL=1; }
-  [ "$FAIL" -eq 0 ] || c_warn "Alguns testes falharam — rever as mensagens acima."
+  if [ "$FAIL" -ne 0 ]; then
+    c_warn "Alguns testes falharam — rever as mensagens acima."
+    [ "$STRICT" -eq 1 ] && die "Testes finais falharam (--strict)."
+  fi
 fi
+
+# versão instalada (lida pelas atualizações)
+echo "$IDD_VERSION" > "${APP_ROOT}/VERSION"
+chmod 0644 "${APP_ROOT}/VERSION"
 
 # ---------------------------------------------------------------------
 echo
@@ -471,7 +525,8 @@ cat <<EOF
   Comandos:         ${PHPCLI} help
   Primeiro admin:   ${PHPCLI} user:add <email> "<nome>" --admin
   Logs web:         /var/log/nginx/iddmask.error.log, /var/log/iddmask/php-error.log
-  Atualizar:        git pull && sudo ./install.sh
+  Atualizações:     Administração > Atualizações (tags vX.Y.Z do GitHub)
+                    ou: sudo ${APP_ROOT}/update.sh apply vX.Y.Z
 
 EOF
 
@@ -479,6 +534,14 @@ if [ -z "$CF_TOKEN" ] && ! command -v cloudflared >/dev/null 2>&1; then
   c_info "Túnel Cloudflare: crie um túnel em Zero Trust > Networks > Tunnels e volte a correr"
   c_info "  sudo ./install.sh --cloudflare-token <token>"
   c_info "  Public hostname do túnel -> Service: ${WEB_URL}"
+fi
+
+if [ "${NEW_DEPLOY_KEY:-0}" -eq 1 ]; then
+  c_info "Chave de deploy criada. Para a plataforma receber atualizações, adicione-a em"
+  c_info "GitHub > naoavr/interface-ai > Settings > Deploy keys (só leitura, sem «Allow write access»):"
+  echo
+  cat "${CONF_DIR}/deploy_key.pub"
+  echo
 fi
 
 if [ "$NEW_MASTER" -eq 1 ]; then

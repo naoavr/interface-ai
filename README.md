@@ -1,17 +1,20 @@
-# IDDMask v1.3.0 — plataforma intermediária e confidencial entre utilizadores e IA
+# IDDMask v1.4.0 — plataforma intermediária e confidencial entre utilizadores e IA
 
 Deteta e mascara dados confidenciais antes de qualquer envio à IA. Organiza documentos por projetos e pastas, pesquisa localmente com vetores e reidentifica as respostas só para o dono. É multi-utilizador, com isolamento total entre contas, e cada utilizador pode usar a sua própria chave da API Anthropic.
 
 ```
 interface-ai/
 ├── install.sh                     instalação/atualização nativa (sem Docker)
+├── update.sh                      atualizações a partir das tags do GitHub (corre como root, via systemd)
 ├── config/
 │   ├── nlp.env.example            modelo de /etc/iddmask/nlp.env
 │   ├── nginx-iddmask.conf         site nginx (só local, atrás do túnel Cloudflare)
 │   └── php-fpm-iddmask.conf       pool PHP-FPM dedicado (utilizador iddmask)
 ├── systemd/
 │   ├── iddmask-nlp.service        serviço NLP (Python)
-│   └── iddmask-worker.service     fila de trabalho (PHP)
+│   ├── iddmask-worker.service     fila de trabalho (PHP)
+│   ├── iddmask-update.path/.service        pedidos de atualização feitos na Administração
+│   └── iddmask-update-check.timer/.service verificação periódica e atualização automática
 ├── sql/
 │   ├── schema.sql                 esquema completo (MariaDB 11.7+)
 │   └── migrations/1.2.0.sql       atualização de instalações 1.0/1.1
@@ -22,8 +25,27 @@ interface-ai/
 │   ├── lib/                       núcleo (classes) e lib/Web (sessão, páginas)
 │   └── cli/iddmask.php            linha de comandos
 ├── nlp-service/                   API interna em Python (extração, OCR, deteção, blocos, embeddings)
-└── tests/e2e/                     teste de ponta a ponta + servidores falsos (Ollama, Anthropic)
+└── tests/
+    ├── e2e/                       teste de ponta a ponta + servidores falsos (Ollama, Anthropic)
+    ├── ui/                        teste da interface no browser
+    └── update/                    teste do atualizador (repositório e instalador falsos)
 ```
+
+## Alterações na v1.4.0
+
+- **Atualizações pelo GitHub**, só a partir de versões marcadas (tags `vX.Y.Z`):
+  - em **Administração › Atualizações**: versão instalada, versões novas com as notas da tag, botão «Atualizar», «Verificar agora» e registo;
+  - **atualização automática** opcional, só de madrugada (entre as 2h e as 6h).
+- **Segurança na atualização**:
+  - cópia da base de dados antes de atualizar (ficam as 5 mais recentes);
+  - instalação com `--strict`: qualquer teste final que falhe conta como falha;
+  - se falhar, **reverte automaticamente** para a versão anterior e repõe a base de dados se o esquema tiver mudado;
+  - o automático não volta a tentar uma versão que já falhou.
+- **Acesso ao repositório privado** com uma **chave de deploy só de leitura**, gerada pelo `install.sh`. A chave do GitHub está fixada (`StrictHostKeyChecking=yes`), por isso não se aceita outro servidor.
+- **A interface web não executa nada como root.**
+  - Deixa um pedido de texto (`check` ou `apply vX.Y.Z`) numa pasta sua. O systemd entrega-o ao `update.sh`.
+  - O `update.sh` só aceita tags que existam no repositório, recusa ligações simbólicas e escreve o estado numa pasta de root, só legível pela aplicação.
+- O `install.sh` guarda as opções usadas em `/etc/iddmask/install.conf` (sem o token do túnel) para as reaplicar nas atualizações, e grava a versão instalada em `/opt/iddmask/VERSION`.
 
 ## Alterações na v1.3.0
 
@@ -124,7 +146,7 @@ O script faz, por ordem:
 
 Opções: `--no-mariadb` (BD noutra máquina; preencher `[db]` no `app.ini`), `--bind <ip>` (serviço NLP acessível pela rede privada), `--skip-tests`.
 
-Para **atualizar**, basta `git pull && sudo ./install.sh`. Configuração, chaves e dados mantêm-se, e o esquema é migrado automaticamente.
+Para **atualizar**, use **Administração › Atualizações** (ver abaixo). Configuração, chaves e dados mantêm-se, e o esquema é migrado automaticamente.
 
 ## Acesso pelo túnel Cloudflare
 
@@ -147,6 +169,41 @@ Recomendado: uma política **Cloudflare Access** para o subdomínio (por exemplo
 Limites da Cloudflare a ter em conta:
 - O plano Free aceita pedidos até **100 MB**, por isso cada ficheiro tem de ficar abaixo disso (`max_upload_mb` no `app.ini`, por omissão 100).
 - As respostas longas da IA funcionam graças ao keepalive descrito acima.
+
+## Atualizações pelo GitHub
+
+### Na primeira instalação (ou ao passar da v1.3.0 para a v1.4.0)
+
+1. Corra o instalador uma vez. Este comando **altera** o sistema: instala as unidades de atualização e cria a chave de deploy.
+   ```bash
+   cd interface-ai && git pull && sudo ./install.sh
+   ```
+   No fim, o instalador mostra uma **chave pública** (`ssh-ed25519 …`). Também a pode ver em **Administração › Atualizações**.
+2. No GitHub, em **naoavr/interface-ai › Settings › Deploy keys › Add deploy key**, cole essa chave e deixe «Allow write access» **desligado**.
+3. Em **Administração › Atualizações**, clique em «Verificar agora».
+
+A partir daqui, as atualizações chegam pela interface. O clone usado nas atualizações fica em `/opt/iddmask/src`; a pasta onde correu o primeiro `install.sh` deixa de ser necessária.
+
+### Publicar uma versão nova (no seu computador)
+
+```bash
+# alterar a versão em install.sh (IDD_VERSION) e em app/lib/bootstrap.php, fazer commit e depois:
+git tag -a v1.5.0 -m "v1.5.0 — o que mudou (aparece na Administração)"
+git push origin main v1.5.0
+```
+
+Só as tags `vX.Y.Z` contam: commits no `main` sem tag não são instalados.
+
+### Comandos no servidor
+
+```bash
+sudo /opt/iddmask/update.sh check            # ✎ consulta o GitHub (grava o estado)
+sudo /opt/iddmask/update.sh apply v1.5.0     # ✎ atualiza (com cópia da BD e reversão automática)
+systemctl list-timers iddmask-update-check   #   só leitura: próxima verificação
+cat /var/lib/iddmask-update/update.log       #   só leitura: registo
+```
+
+As cópias da base de dados ficam em `/var/lib/iddmask-update/backups/`. As horas da atualização automática e o repositório estão em `/etc/iddmask/update.conf`.
 
 ## Linha de comandos
 
@@ -298,4 +355,10 @@ Interface web no browser (29 verificações): login, criação de projeto, envio
 
 ```bash
 FAKE_LOG=/tmp/anthropic.log BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/ui/ui_test.py
+```
+
+Atualizador (11 verificações), sem tocar no sistema. Cria um repositório com três versões, uma delas partida, e testa: verificação, pedidos da web, pedido em ligação simbólica, pedido com injeção de comandos, atualização, falha com reversão e automático.
+
+```bash
+tests/update/run.sh
 ```

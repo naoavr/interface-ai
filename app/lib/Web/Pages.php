@@ -512,6 +512,43 @@ final class Pages
         ]);
     }
 
+    // ==================================================================
+    // Atualizações (só administradores)
+    // ==================================================================
+    public function updates(): void
+    {
+        Http::requireAdmin($this->app);
+        Http::render($this->app, 'updates', ['title' => 'Atualizações', 'u' => (new \IDDMask\Updates($this->app))->state()]);
+    }
+
+    public function updatesStatus(): void
+    {
+        Http::requireAdmin($this->app);
+        $s = (new \IDDMask\Updates($this->app))->state();
+        Http::json(['installed' => $s['installed'], 'status' => $s['status'], 'pending' => $s['pending'],
+                    'checked_at' => $s['available']['at'] ?? null]);
+    }
+
+    public function updatesAction(string $what): void
+    {
+        $me = Http::requireAdmin($this->app);
+        $this->action(function () use ($me, $what) {
+            $up = new \IDDMask\Updates($this->app);
+            switch ($what) {
+                case 'check':
+                    $up->requestCheck($me['id']);
+                    return 'A verificar o GitHub…';
+                case 'apply':
+                    $up->requestApply($me['id'], Http::str('tag'));
+                    return 'Atualização pedida. A plataforma pode ficar indisponível durante alguns minutos.';
+                case 'auto':
+                    $up->setAuto($me['id'], isset($_POST['auto']));
+                    return isset($_POST['auto']) ? 'Atualização automática ligada.' : 'Atualização automática desligada.';
+            }
+            throw new NotFound('Ação');
+        }, '/admin/updates');
+    }
+
     public function adminUserCreate(): void
     {
         Http::requireAdmin($this->app);

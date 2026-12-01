@@ -1,0 +1,12 @@
+# IDDMask v1.4.0 — verifica o GitHub 4 vezes por dia; a atualização automática
+# só acontece na execução da madrugada (AUTO_HOURS em /etc/iddmask/update.conf)
+[Unit]
+Description=IDDMask verificação de atualizações
+
+[Timer]
+OnCalendar=*-*-* 03,09,15,21:17:00
+RandomizedDelaySec=300
+Persistent=true
+
+[Install]
+WantedBy=timers.target

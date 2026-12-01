@@ -232,3 +232,9 @@ mark.hl-off { background: transparent; border-bottom: 2px dotted #B8C0CB; }
 .inline-details summary::-webkit-details-marker { display: none; }
 .inline-details[open] { display: block; margin-top: 8px; }
 .inline-details form { margin-top: 8px; }
+.release { display: flex; flex-direction: column; gap: 8px; padding-bottom: 16px; margin-bottom: 16px; border-bottom: 1px solid var(--line2); }
+.release:last-child { border-bottom: 0; margin-bottom: 0; padding-bottom: 0; }
+.release-h { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.release-h form { margin-left: auto; }
+.release-notes { max-height: 220px; overflow-y: auto; }
+.masked.log { max-height: 360px; overflow-y: auto; }

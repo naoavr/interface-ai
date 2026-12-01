@@ -1,0 +1,10 @@
+# IDDMask v1.4.0 — verificação periódica de versões (e atualização automática, se ligada)
+[Unit]
+Description=IDDMask verificação de atualizações
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/iddmask/update.sh auto
+TimeoutStartSec=3600
