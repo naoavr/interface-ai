@@ -48,7 +48,7 @@ with sync_playwright() as p:
     pg.fill("#email", "ana@a.pt"); pg.fill("#password", "errada-123456"); pg.click("button[type=submit]")
     check("palavra-passe errada recusada", "incorretos" in pg.content())
     pg.fill("#email", "ana@a.pt"); pg.fill("#password", "PalavraPasse123"); pg.click("button[type=submit]")
-    check("login", "Projetos" in pg.content() and "Administração" in pg.content())
+    check("login (sem a administração na área de trabalho)", "Projetos" in pg.content() and "/admin" not in pg.content())
     pg.screenshot(path=SHOTS + "/1_projetos.png", full_page=True)
 
     pg.fill("#name", "Processo Silva vs. Alfa"); pg.fill("#instructions", "Analista jurídico. Responde em pt-PT.")

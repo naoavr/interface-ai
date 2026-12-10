@@ -412,3 +412,9 @@ meter.limitbar { display: block; width: 100%; height: 8px; margin: 8px 0 4px; }
 .tbl .inline-details[open] { display: inline-block; margin-top: 0; }
 .tbl .inline-details[open] > form { position: relative; justify-content: flex-end; }
 
+/* v1.9.1 — área de administração separada */
+.navarea { margin: 0 12px 6px; padding: 4px 8px; align-self: flex-start; border-radius: 6px; font-size: 12px; font-weight: 600; color: #F4D58D; background: rgba(244, 213, 141, .12); }
+.navback { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--ink-2); }
+body.admin-area .appnav .brand-mark { color: #F4D58D; }
+@media (max-width: 860px) { .navarea { display: none; } .navback { margin: 0; padding: 0; border-top: 0; } }
+

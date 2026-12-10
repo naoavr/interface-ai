@@ -1,4 +1,4 @@
-# IDDMask v1.9.0 — plataforma intermediária e confidencial entre utilizadores e IA
+# IDDMask v1.9.1 — plataforma intermediária e confidencial entre utilizadores e IA
 
 Deteta e mascara dados confidenciais antes de qualquer envio à IA. Organiza documentos por projetos e pastas, pesquisa localmente com vetores e reidentifica as respostas só para o dono. É multi-utilizador, com isolamento total entre contas, e cada utilizador pode usar a sua própria chave da API Anthropic.
 
@@ -34,6 +34,13 @@ interface-ai/
     ├── backup/                    teste das cópias de segurança
     └── rotate/                    teste da rotação da chave-mestra
 ```
+
+## Alterações na v1.9.1
+
+- A **administração** passou a ser uma área à parte, em `/admin`.
+  - Não aparece na área de trabalho de ninguém, nem na dos administradores. Para entrar, escreve-se `/admin` no endereço.
+  - Tem a sua própria barra lateral: Contas e limites, Preços, Cópias de segurança e Atualizações, com uma ligação de volta à área de trabalho.
+  - As contas sem papel de administrador continuam a receber «não encontrado» em `/admin`.
 
 ## Alterações na v1.9.0
 

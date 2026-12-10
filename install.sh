@@ -23,7 +23,7 @@
 # =====================================================================
 set -euo pipefail
 
-IDD_VERSION="1.9.0"
+IDD_VERSION="1.9.1"
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 APP_USER="iddmask"

@@ -1,5 +1,7 @@
 <?php
-/** IDDMask v1.8.0 — esqueleto das páginas autenticadas: barra lateral + conteúdo */
+/** IDDMask v1.9.1 — esqueleto das páginas autenticadas: barra lateral + conteúdo
+ *  A administração (/admin) é uma área à parte: não aparece na área de trabalho de ninguém,
+ *  nem dos administradores; entra-se escrevendo /admin. */
 defined('IDDMASK') || exit;
 use IDDMask\Web\View as V;
 $initials = mb_strtoupper(mb_substr(preg_replace('/\s+/', '', (string) ($me['name'] ?? 'U')), 0, 2));
@@ -8,6 +10,7 @@ $isAdmin = ($me['role'] ?? '') === 'admin';
 $ctx = isset($project['id']) && in_array($view, ['project', 'project_settings', 'review', 'chat', 'analysis'], true) ? $project : null;
 $ctxId = $ctx ? (int) $ctx['id'] : 0;
 $adminViews = ['admin', 'updates', 'prices', 'backups'];
+$inAdmin = $isAdmin && in_array($view, $adminViews, true);
 $rail = $view === 'chat';   // na conversa, a barra encolhe para dar espaço ao texto
 
 /** Ícones (traço 1.75, 20 px). */
@@ -22,6 +25,10 @@ $icon = static function (string $name): string {
         'analysis' => '<path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/>',
         'settings' => '<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',
         'logout'   => '<path d="M14 4.5h4.5v15H14M10 8l-4 4 4 4M6 12h9"/>',
+        'prices'   => '<path d="M12 3v18M16.5 7.5c0-1.7-2-3-4.5-3s-4.5 1.3-4.5 3 2 2.6 4.5 3 4.5 1.3 4.5 3-2 3-4.5 3-4.5-1.3-4.5-3"/>',
+        'backups'  => '<ellipse cx="12" cy="6" rx="7.5" ry="2.5"/><path d="M4.5 6v12c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5V6M4.5 12c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5"/>',
+        'updates'  => '<path d="M20 12a8 8 0 1 1-2.3-5.7M20 4.5v4h-4"/>',
+        'back'     => '<path d="M10 6l-6 6 6 6M4 12h16"/>',
     ][$name] ?? '';
     return '<svg class="ico" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' . $p . '</svg>';
 };
@@ -40,28 +47,29 @@ $link = static function (string $href, string $label, string $ico, bool $on, str
 <link rel="preload" href="/assets/fonts/public-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/assets/app.css?v=<?= IDDMASK_VERSION ?>">
 </head>
-<body data-csrf="<?= V::e($csrf) ?>" class="app<?= $rail ? ' rail' : '' ?>">
+<body data-csrf="<?= V::e($csrf) ?>" class="app<?= $rail ? ' rail' : '' ?><?= $inAdmin ? ' admin-area' : '' ?>">
 <aside class="appnav" aria-label="Navegação">
   <a class="brand" href="/" title="IDDMask">
     <svg class="brand-mark" viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6l8-3z"/><path d="M8.5 12h7"/></svg>
     <span class="lbl">IDDMask</span>
   </a>
 
+  <?php if ($inAdmin): ?>
+  <div class="navarea">Administração</div>
+  <nav class="navgroup" aria-label="Administração">
+    <?= $link('/admin', 'Contas e limites', 'account', $view === 'admin') ?>
+    <?= $link('/admin/prices', 'Preços dos modelos', 'prices', $view === 'prices') ?>
+    <?= $link('/admin/backups', 'Cópias de segurança', 'backups', $view === 'backups') ?>
+    <?= $link('/admin/updates', 'Atualizações', 'updates', $view === 'updates') ?>
+  </nav>
+  <nav class="navgroup navback" aria-label="Sair da administração">
+    <?= $link('/', 'Área de trabalho', 'back', false) ?>
+  </nav>
+  <?php else: ?>
   <nav class="navgroup" aria-label="Área de trabalho">
     <?= $link('/', 'Projetos', 'projects', $view === 'projects') ?>
     <?= $link('/rules', 'Regras de mascaramento', 'rules', $view === 'rules') ?>
     <?= $link('/account', 'Conta e consumo', 'account', in_array($view, ['account', 'totp_setup', 'totp_codes'], true)) ?>
-    <?php if ($isAdmin): ?>
-      <?= $link('/admin', 'Administração', 'admin', in_array($view, $adminViews, true)) ?>
-    <?php endif; ?>
-  </nav>
-
-  <?php if ($isAdmin && in_array($view, $adminViews, true)): ?>
-  <nav class="navgroup sub" aria-label="Administração">
-    <a href="/admin" class="<?= $view === 'admin' ? 'on' : '' ?>"><span class="lbl">Contas e limites</span></a>
-    <a href="/admin/prices" class="<?= $view === 'prices' ? 'on' : '' ?>"><span class="lbl">Preços dos modelos</span></a>
-    <a href="/admin/backups" class="<?= $view === 'backups' ? 'on' : '' ?>"><span class="lbl">Cópias de segurança</span></a>
-    <a href="/admin/updates" class="<?= $view === 'updates' ? 'on' : '' ?>"><span class="lbl">Atualizações</span></a>
   </nav>
   <?php endif; ?>
 
