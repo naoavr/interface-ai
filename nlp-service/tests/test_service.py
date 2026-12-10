@@ -269,3 +269,21 @@ def test_render_pdf_docx_txt():
     assert r.status_code == 200 and "[IBAN" not in r.text and "████████" in r.text
     assert client.post("/render", json=dict(body, format="exe", mode="tokens"), headers=H).status_code == 422
     assert client.post("/render", json=dict(body, format="pdf", mode="tokens")).status_code in (401, 403)
+
+
+def test_secrets():
+    t = ["api_key = \"sk-ant-api03-AbCdEf1234567890XyZ_abcdefghijk\"; AWS AKIAIOSFODNN7EXAMPLE.\n"
+         "DATABASE_URL=postgres://admin:S3gr3d0!x@db.local:5432/app\npassword: Ver@o2026\n"
+         "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U\n"
+         "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA1234\n-----END RSA PRIVATE KEY-----\n"
+         "commit 3f2a9c1d4e5b6a7c8d9e0f1a2b3c4d5e6f7a8b9c, token: ${API_TOKEN}, password: ******, "
+         "referência ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefgh"]
+    res = detect(t, types=["SEGREDO"])[0]
+    got = {e["text"] for e in res}
+    for v in ["sk-ant-api03-AbCdEf1234567890XyZ_abcdefghijk", "AKIAIOSFODNN7EXAMPLE", "S3gr3d0!x", "Ver@o2026"]:
+        assert v in got, v
+    assert any(v.startswith("eyJhbGci") for v in got) and any(v.startswith("-----BEGIN RSA") for v in got)
+    assert not any("3f2a9c1d" in v or "API_TOKEN" in v or "***" in v or "ABCDEFGH" in v for v in got)
+    # dois segredos que só diferem nas maiúsculas não se juntam
+    a, b = detect(["password: AbcDef123", "password: abcdef123"], types=["SEGREDO"])
+    assert a[0]["normalized"] != b[0]["normalized"]

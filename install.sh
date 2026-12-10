@@ -24,7 +24,7 @@
 # =====================================================================
 set -euo pipefail
 
-IDD_VERSION="2.2.1"
+IDD_VERSION="2.2.2"
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 APP_USER="iddmask"
@@ -193,12 +193,13 @@ if [ ! -f "$NLP_ENV" ]; then
   c_ok "Configuração criada em ${NLP_ENV} (token gerado)"
 else
   c_ok "Configuração existente mantida (${NLP_ENV})"
-  # tipos novos (v1.9.0 e v2.0.0), só se a lista ainda for uma das predefinições antigas
+  # tipos novos (v1.9.0, v2.0.0 e v2.2.2), só se a lista ainda for uma das predefinições antigas
   OLD_TYPES="PESSOA,MORADA,CODIGO_POSTAL,NIF,NISS,CC,IBAN,CARTAO_PAGAMENTO,TELEFONE,EMAIL,MATRICULA,IP"
-  NEW_TYPES="${OLD_TYPES},EMPRESA,IDENTIFICADOR,DATA_NASCIMENTO,PROCESSO"
-  if grep -qx "DEFAULT_TYPES=${OLD_TYPES}" "$NLP_ENV" || grep -qx "DEFAULT_TYPES=${OLD_TYPES},EMPRESA,IDENTIFICADOR" "$NLP_ENV"; then
+  NEW_TYPES="${OLD_TYPES},EMPRESA,IDENTIFICADOR,DATA_NASCIMENTO,PROCESSO,SEGREDO"
+  if grep -qx "DEFAULT_TYPES=${OLD_TYPES}" "$NLP_ENV" || grep -qx "DEFAULT_TYPES=${OLD_TYPES},EMPRESA,IDENTIFICADOR" "$NLP_ENV" \
+     || grep -qx "DEFAULT_TYPES=${OLD_TYPES},EMPRESA,IDENTIFICADOR,DATA_NASCIMENTO,PROCESSO" "$NLP_ENV"; then
     sed -i "s/^DEFAULT_TYPES=.*/DEFAULT_TYPES=${NEW_TYPES}/" "$NLP_ENV"
-    c_ok "Tipos ativos por omissão atualizados (empresa, n.º de cliente, data de nascimento, n.º de processo)"
+    c_ok "Tipos ativos por omissão atualizados (empresa, n.º de cliente, data de nascimento, n.º de processo, segredos)"
   fi
   grep -q '^LLM_MODEL=' "$NLP_ENV" || printf '\n# Verificação adicional com modelo local (vazio = desligada)\nLLM_MODEL=\nLLM_TIMEOUT=300\n' >> "$NLP_ENV"
 fi

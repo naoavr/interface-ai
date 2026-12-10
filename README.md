@@ -35,6 +35,19 @@ interface-ai/
     └── rotate/                    teste da rotação da chave-mestra
 ```
 
+## Alterações na v2.2.2
+
+Deteção de segredos (tipo novo **Segredo**, ativo por omissão).
+
+- **Formatos conhecidos**: chaves da Anthropic, OpenAI, AWS, GitHub, GitLab, Google, Slack, Stripe, SendGrid e Hugging Face, além de tokens JWT.
+- **Chaves privadas**: blocos `-----BEGIN … PRIVATE KEY-----` inteiros.
+- **Credenciais em URL**: a palavra-passe em `postgres://utilizador:SEGREDO@servidor` e o token em `Authorization: Bearer …`.
+- **Valores com etiqueta**: `password:`, `senha:`, `palavra-passe:`, `api_key =`, `token:`, `client_secret:`, etc. Nas palavras-passe, qualquer valor conta. Nas chaves e tokens, só valores com aspeto aleatório.
+- **Sequências longas e aleatórias** sem etiqueta: 32 ou mais caracteres, com maiúsculas, minúsculas e dígitos.
+- Não são mascarados: hashes hexadecimais (commits, sha256), variáveis como `${API_TOKEN}`, valores como `******` e texto comum.
+- Ao contrário dos outros tipos, dois segredos que só diferem nas maiúsculas recebem marcadores diferentes.
+- Migração 2.2.2: os projetos com lista de tipos gravada passam a incluir Segredo. O instalador atualiza `DEFAULT_TYPES` se ainda for uma das predefinições.
+
 ## Alterações na v2.2.1
 
 - Dentro de um projeto, a barra lateral mostra só esse projeto (Documentos, Conversas, Análise e metadados, Acesso, Definições) e uma ligação «Todos os projetos» para voltar. Projetos e Equipas aparecem fora dos projetos.

@@ -225,9 +225,20 @@ expect "sem partilha não há acesso" "$($C doc:list carla@teste.pt "$PA" 2>&1)"
 expect "sem acesso ao projeto, a Carla já não abre a própria conversa" "$(CONV carla@teste.pt "$CC" r)" "OCULTA"
 expect "a dona continua a ler a conversa partilhada" "$(CONV ana@teste.pt "$CC" r)" "VISIVEL"
 
+echo "== v2.2.2: segredos"
+printf 'Servidor: DATABASE_URL=postgres://admin:S3gr3d0Xpto@db.local/app\nChave: sk-ant-api03-ZyXwVu9876543210AbCdEf_qwertyuiop\n' > "$TMP/config.txt"
+$C doc:add ana@teste.pt "$PA" "$TMP/config.txt" >/dev/null; $C worker --once >/dev/null
+IDC=$($C doc:list ana@teste.pt "$PA" | awk '/config.txt/ {print $1}')
+$C doc:confirm ana@teste.pt "$IDC" >/dev/null; $C worker --once >/dev/null
+$C ask ana@teste.pt "$PA" "Que credenciais tem o config.txt? E esta: password: Ver@o2026Xyz" >/dev/null 2>&1
+expect "palavra-passe do URL não sai" "$(grep -c 'S3gr3d0Xpto' "$FAKE_LOG")" "^0$"
+expect "chave de API não sai" "$(grep -c 'sk-ant-api03-ZyXw' "$FAKE_LOG")" "^0$"
+expect "palavra-passe na pergunta não sai" "$(grep -c 'Ver@o2026Xyz' "$FAKE_LOG")" "^0$"
+expect "segredos substituídos por marcadores" "$(grep -c 'SEGREDO_' "$FAKE_LOG")" "^[1-9]"
+
 echo "== apagar conta"
 expect "conta do Bruno apagada" "$($C user:delete bruno@teste.pt --yes)" "apagada"
-expect "projeto da Ana intacto" "$($C doc:list ana@teste.pt "$PA" | grep -c ready)" "2"
+expect "projeto da Ana intacto" "$($C doc:list ana@teste.pt "$PA" | grep -c ready)" "3"
 
 echo
 echo "Resultado: ${PASS} ok, ${FAILS} falhas"

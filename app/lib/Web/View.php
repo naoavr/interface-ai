@@ -74,7 +74,7 @@ final class View
         'IBAN' => 'IBAN', 'CARTAO_PAGAMENTO' => 'Cartão de pagamento', 'TELEFONE' => 'Telefone',
         'EMAIL' => 'Email', 'MATRICULA' => 'Matrícula', 'IP' => 'Endereço IP', 'TERMO' => 'Termo',
         'EMPRESA' => 'Empresa', 'IDENTIFICADOR' => 'N.º de cliente/conta', 'DATA_NASCIMENTO' => 'Data de nascimento',
-        'PROCESSO' => 'N.º de processo',
+        'PROCESSO' => 'N.º de processo', 'SEGREDO' => 'Segredo (chave, token, palavra-passe)',
     ];
 
     public const SOURCES = ['ner' => 'NER', 'pattern' => 'padrão', 'always' => 'regra', 'propagated' => 'repetição', 'llm' => 'modelo local'];

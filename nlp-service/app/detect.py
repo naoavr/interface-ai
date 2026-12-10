@@ -14,6 +14,7 @@ Este módulo só DETETA. O mascaramento (tokens, mapa cifrado) é feito no PHP.
 from __future__ import annotations
 
 import ipaddress
+import math
 import re
 import threading
 import unicodedata
@@ -27,7 +28,7 @@ from .validators import (
 ALL_TYPES = [
     "PESSOA", "ORGANIZACAO", "LOCAL", "MORADA", "CODIGO_POSTAL", "NIF", "NISS", "CC",
     "IBAN", "CARTAO_PAGAMENTO", "TELEFONE", "EMAIL", "MATRICULA", "IP", "TERMO",
-    "EMPRESA", "IDENTIFICADOR", "DATA_NASCIMENTO", "PROCESSO",
+    "EMPRESA", "IDENTIFICADOR", "DATA_NASCIMENTO", "PROCESSO", "SEGREDO",
 ]
 
 NER_TYPES = {"PESSOA", "ORGANIZACAO", "LOCAL"}
@@ -165,6 +166,52 @@ RE_BIRTH = re.compile(
 # N.º de processo judicial (formato CITIUS): 1234/20.5T8LSB, 567/19.0TBAVR, 12/21.3YRPRT
 RE_PROCESSO = re.compile(r"(?<![\w/])\d{1,6}/\d{2}\.\d[A-Z]{1,5}[A-Z0-9\-]{0,8}(?![\w])")
 
+# --------------------------------------------------------------------------- #
+# Segredos (v2.2.2): chaves de API, tokens, chaves privadas, palavras-passe
+# --------------------------------------------------------------------------- #
+RE_PEM = re.compile(
+    r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY(?: BLOCK)?-----[\s\S]*?"
+    r"-----END (?:RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY(?: BLOCK)?-----")
+# formatos conhecidos: o valor inteiro é o segredo
+RE_SECRET_KNOWN = re.compile(
+    r"(?<![A-Za-z0-9_\-])(?:"
+    r"sk-ant-[A-Za-z0-9_\-]{20,}"                       # Anthropic
+    r"|sk-(?:proj-|svcacct-)?[A-Za-z0-9_\-]{32,}"       # OpenAI
+    r"|(?:AKIA|ASIA)[0-9A-Z]{16}"                       # AWS access key id
+    r"|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,}"   # GitHub
+    r"|glpat-[A-Za-z0-9_\-]{20,}"                       # GitLab
+    r"|AIza[0-9A-Za-z_\-]{35}"                          # Google
+    r"|xox[abprs]-[A-Za-z0-9\-]{10,}"                   # Slack
+    r"|(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}"     # Stripe
+    r"|SG\.[A-Za-z0-9_\-]{16,}\.[A-Za-z0-9_\-]{16,}"    # SendGrid
+    r"|hf_[A-Za-z0-9]{30,}"                             # Hugging Face
+    r"|eyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}"   # JWT
+    r")(?![A-Za-z0-9_\-])")
+# credenciais num URL: mysql://user:SEGREDO@host
+RE_SECRET_URL = re.compile(r"(?i)\b(?:[a-z][a-z0-9+.\-]{1,20})://[^\s:/@]+:([^\s@/]{3,})@")
+# etiqueta + valor: password: xxx, api_key = "xxx", token: xxx, palavra-passe: xxx
+RE_SECRET_LABEL = re.compile(
+    r"(?i)(?<![\w])(?:pass(?:word|wd)?|pwd|senha|palavra[- ]passe|contrase[ñn]a|"
+    r"api[_\- ]?key|apikey|secret(?:[_\- ]?key)?|client[_\- ]?secret|access[_\- ]?key|auth[_\- ]?token|"
+    r"token|bearer|chave(?: (?:da )?api)?|private[_\- ]?key)"
+    r"[\"']?\s*(?:[:=]|=>|\bé\b)\s*[\"']?([^\s\"',;]{6,200})")
+RE_BEARER = re.compile(r"(?i)\b(?:Authorization:\s*)?Bearer\s+([A-Za-z0-9_\-\.=:/+]{16,})")
+# sequência longa e aleatória sem etiqueta (letras maiúsculas, minúsculas e dígitos)
+RE_SECRET_BLOB = re.compile(r"(?<![A-Za-z0-9_\-/+=])[A-Za-z0-9_\-+/=]{32,}(?![A-Za-z0-9_\-/+=])")
+
+
+def _entropy(s: str) -> float:
+    if not s:
+        return 0.0
+    n = len(s)
+    return -sum(c / n * math.log2(c / n) for c in (s.count(ch) for ch in set(s)))
+
+
+def _looks_random(v: str, min_entropy: float = 3.5) -> bool:
+    classes = sum(bool(re.search(p, v)) for p in (r"[a-z]", r"[A-Z]", r"\d"))
+    return classes >= 2 and _entropy(v) >= min_entropy
+
+
 RE_NIF_CTX = re.compile(r"(?i)(nif|nipc|contribuinte|n\.?\s?i\.?\s?f|tax\s?id|vat)")
 RE_PHONE_CTX = re.compile(r"(?i)(tel|telef|telem|tlm|tlf|móvel|movel|fax|contacto|phone|ligar|whatsapp)")
 
@@ -220,6 +267,8 @@ def normalize(etype: str, value: str) -> str:
         return v.upper()
     if etype == "PROCESSO":
         return v.upper()
+    if etype == "SEGREDO":
+        return v           # maiúsculas e minúsculas contam: dois segredos diferentes nunca se juntam
     if etype == "IDENTIFICADOR":
         return re.sub(r"\s", "", v).upper()
     if etype == "EMPRESA":
@@ -245,6 +294,28 @@ def _patterns(ti: int, text: str, types: set[str]) -> list[Entity]:
     def add(m_start, m_end, etype, score, prio):
         if etype in types:
             out.append(Entity(ti, m_start, m_end, text[m_start:m_end], etype, round(score, 3), "pattern", prio))
+
+    if "SEGREDO" in types:
+        for m in RE_PEM.finditer(text):
+            add(m.start(), m.end(), "SEGREDO", 1.0, 5)
+        for m in RE_SECRET_KNOWN.finditer(text):
+            add(m.start(), m.end(), "SEGREDO", 0.98, 5)
+        for m in RE_SECRET_URL.finditer(text):
+            add(m.start(1), m.end(1), "SEGREDO", 0.95, 5)
+        for m in RE_BEARER.finditer(text):
+            add(m.start(1), m.end(1), "SEGREDO", 0.95, 5)
+        for m in RE_SECRET_LABEL.finditer(text):
+            v = m.group(1).rstrip(".")
+            # palavra-passe: qualquer valor; chaves e tokens: só se parecer aleatório
+            is_pw = re.match(r"(?i)pass|pwd|senha|palavra|contrase", m.group(0))
+            if v and (is_pw or _looks_random(v, 3.0)) and not re.fullmatch(r"(?i)\*+|x+|null|none|true|false|\$\{?\w+\}?|<[^>]*>", v):
+                add(m.start(1), m.start(1) + len(v), "SEGREDO", 0.9, 5)
+        for m in RE_SECRET_BLOB.finditer(text):
+            v = m.group()
+            if re.fullmatch(r"[0-9a-fA-F]+", v):      # hashes hexadecimais (commits, sha256): não
+                continue
+            if _looks_random(v, 4.2) and re.search(r"[a-z]", v) and re.search(r"[A-Z]", v) and re.search(r"\d", v):
+                add(m.start(), m.end(), "SEGREDO", 0.8, 4)
 
     if "EMAIL" in types:
         for m in RE_EMAIL.finditer(text):
