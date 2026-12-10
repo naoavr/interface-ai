@@ -19,7 +19,7 @@ final class Alerts
     public const RULES = [
         'downloads'    => ['label' => 'Descargas de originais', 'actions' => ['download']],
         'exports'      => ['label' => 'Exportações de documentos', 'actions' => ['export_masked']],
-        'api'          => ['label' => 'Pedidos pela API e pela extensão', 'actions' => ['api_request', 'api_mask', 'api_unmask']],
+        'api'          => ['label' => 'Pedidos pela API e pela extensão', 'actions' => ['api_request', 'api_mask', 'api_unmask', 'mcp_call']],
         'login_failed' => ['label' => 'Entradas falhadas', 'actions' => ['login_failed', 'totp_failed']],
         'policy'       => ['label' => 'Dados vigiados pelas políticas', 'actions' => ['policy_blocked', 'policy_warn_confirmed', 'policy_warn_api']],
     ];

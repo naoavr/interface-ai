@@ -65,7 +65,16 @@ use IDDMask\Web\View as V;
         <dl class="apiinfo">
           <dt>Endereço base</dt><dd class="mono"><?= $apiBase !== '/v1' ? V::e($apiBase) : 'https://&lt;endereço do IDDMask&gt;/v1' ?></dd>
           <dt>Pedidos</dt><dd class="mono">POST /chat/completions · GET /models</dd>
+          <dt>Servidor MCP</dt><dd class="mono"><?= $apiBase !== '/v1' ? V::e(substr($apiBase, 0, -3)) : 'https://&lt;endereço do IDDMask&gt;' ?>/mcp</dd>
         </dl>
+        <details class="mcphelp">
+          <summary>Ligar o Claude (ou outro agente) aos documentos mascarados por MCP</summary>
+          <p class="small">O agente pode listar, pesquisar e ler os documentos do projeto da chave. Recebe sempre o texto mascarado, com as políticas do projeto aplicadas.</p>
+          <p class="small"><b>Claude Code</b> (terminal):</p>
+          <pre class="mono small">claude mcp add --transport http iddmask <?= $apiBase !== '/v1' ? V::e(substr($apiBase, 0, -3)) : 'https://&lt;endereço&gt;' ?>/mcp --header "Authorization: Bearer idm_…"</pre>
+          <p class="small"><b>Claude Desktop</b> (claude_desktop_config.json, precisa de Node.js):</p>
+          <pre class="mono small">{"mcpServers": {"iddmask": {"command": "npx", "args": ["-y", "mcp-remote", "<?= $apiBase !== '/v1' ? V::e(substr($apiBase, 0, -3)) : 'https://&lt;endereço&gt;' ?>/mcp", "--header", "Authorization: Bearer idm_…"]}}}</pre>
+        </details>
         <form class="formbar c2 apiform" method="post" action="/account/api-tokens">
           <input type="hidden" name="_csrf" value="<?= V::e($csrf) ?>">
           <div class="field"><label for="tok_name">Nome</label><input type="text" id="tok_name" name="name" maxlength="120" placeholder="Ex.: n8n faturas" required></div>

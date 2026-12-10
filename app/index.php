@@ -32,6 +32,11 @@ if (str_starts_with($apiPath, '/v1/')) {
     (new \IDDMask\Web\Api($app))->handle($method, $apiPath);
     exit;
 }
+// v2.8.0: servidor MCP (mesmas chaves de acesso)
+if ($apiPath === '/mcp') {
+    (new \IDDMask\Web\Mcp($app))->handle($method);
+    exit;
+}
 
 Http::startSession($app);
 $pages = new Pages($app);

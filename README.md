@@ -35,6 +35,22 @@ interface-ai/
     └── rotate/                    teste da rotação da chave-mestra
 ```
 
+## Alterações na v2.8.0
+
+Servidor MCP (Model Context Protocol), para agentes de IA (Claude Code, Claude Desktop, outros clientes MCP) consultarem os documentos de um projeto, sempre mascarados.
+
+- **Endereço**: `POST /mcp` (transporte Streamable HTTP, JSON-RPC 2.0, respostas em JSON). Usa as mesmas chaves de acesso `idm_…` do modo API; cada chave dá acesso a um projeto.
+- **Ferramentas**, todas só de leitura:
+  - `project_info`;
+  - `list_documents`: `DOC_<n>`, nome mascarado, pasta, páginas;
+  - `search_documents`: pesquisa semântica local, com a pergunta mascarada antes;
+  - `read_document`: texto mascarado, por intervalo de páginas.
+- **Sempre mascarado**: tudo o que as ferramentas devolvem está mascarado, incluindo os nomes de ficheiros e pastas, e as políticas do projeto aplicam-se. Não há ferramenta para repor valores reais, porque o resultado vai para a IA.
+- O acesso ao projeto é verificado em cada pedido. As chamadas ficam na auditoria (`mcp_call`) e contam para o alerta de pedidos pela API.
+- **Claude Code**: `claude mcp add --transport http iddmask https://<endereço>/mcp --header "Authorization: Bearer idm_…"`.
+- **Claude Desktop**: através de `npx mcp-remote https://<endereço>/mcp --header "Authorization: Bearer idm_…"`. As instruções estão em Acesso e segurança › Acesso pela API.
+- Testado com o cliente MCP oficial de Python (SDK 1.x e 2.x) e através de nginx real.
+
 ## Alterações na v2.7.0
 
 Extensão do browser (Chrome e Edge) para o ChatGPT, Claude, Gemini, Copilot e Le Chat (Mistral).
@@ -761,7 +777,8 @@ BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/u
 BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/ui/ui_v24_test.py
 FAKE_LOG=/tmp/anthropic.log BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/ui/ui_v25_test.py
 MAIL_LOG=/tmp/mails.jsonl BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/ui/ui_v26_test.py
-BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/extension/ext_test.py   # extensão carregada no Chromium   # precisa de [sso_oidc] a apontar para http://127.0.0.1:9913
+BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/extension/ext_test.py   # extensão carregada no Chromium
+BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/mcp/mcp_test.py   # servidor MCP (HTTP direto e cliente oficial, se instalado)   # precisa de [sso_oidc] a apontar para http://127.0.0.1:9913
 FAKE_LOG=/tmp/anthropic.log BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/api/api_test.py   # modo API (HTTP direto e biblioteca openai, se instalada)
 FAKE_LOG=/tmp/anthropic.log BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/ui/ui_v23_test.py   # precisa de [openai] e [local] a apontar para http://127.0.0.1:9912/v1
 ```
