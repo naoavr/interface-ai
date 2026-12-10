@@ -1,5 +1,5 @@
 <?php
-/** IDDMask v1.6.0 — conversa com a IA sobre os documentos do projeto */
+/** IDDMask v1.8.0 — conversa com a IA sobre os documentos do projeto */
 defined('IDDMASK') || exit;
 use IDDMask\Web\View as V;
 $pid = (int) $project['id'];
@@ -22,10 +22,10 @@ foreach ($messages as $m) {
 }
 $modeLabel = ['full' => 'documentos inteiros (em cache)', 'search' => 'excertos pesquisados', 'none' => 'sem documentos'];
 ?>
-<div class="shell">
+<div class="chatwrap">
   <aside class="convs">
     <a class="btn primary mb6" href="/p/<?= $pid ?>/chat">+ Nova conversa</a>
-    <div class="label convs-l"><a href="/p/<?= $pid ?>"><?= V::e($project['name']) ?></a></div>
+    <div class="convs-l">Conversas de <a href="/p/<?= $pid ?>"><?= V::e($project['name']) ?></a></div>
     <?php if (!$conversations): ?><p class="muted small">Ainda sem conversas.</p><?php endif; ?>
     <?php foreach ($conversations as $c): ?>
       <a class="c <?= (int) $c['id'] === $cid ? 'on' : '' ?>" href="/p/<?= $pid ?>/chat?c=<?= (int) $c['id'] ?>">

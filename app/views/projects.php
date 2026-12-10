@@ -1,27 +1,28 @@
 <?php
-/** IDDMask v1.3.0 — lista de projetos do utilizador */
+/** IDDMask v1.8.0 — lista de projetos do utilizador */
 defined('IDDMASK') || exit;
 use IDDMask\Web\View as V;
 ?>
 <main class="main">
   <div class="page-head">
     <div>
-      <div class="crumbs">A sua área de trabalho</div>
       <h1>Projetos</h1>
+      <p class="lead">Cada projeto junta documentos, pastas e conversas. Os documentos são mascarados no servidor antes de qualquer pergunta à IA.</p>
     </div>
   </div>
 
   <div class="grid2 grid-wide">
-    <section>
+    <section class="card">
+      <div class="card-h"><h2>Os seus projetos</h2><span class="muted small"><?= V::num(count($projects)) ?> projeto(s)</span></div>
       <?php if (!$projects): ?>
-        <div class="card empty">Ainda não tem projetos. Crie o primeiro ao lado.</div>
+        <div class="empty">Ainda não tem projetos. Crie o primeiro no painel ao lado.</div>
       <?php else: ?>
         <div class="projects">
           <?php foreach ($projects as $p): ?>
-            <a class="card proj" href="/p/<?= (int) $p['id'] ?>">
+            <a class="proj" href="/p/<?= (int) $p['id'] ?>">
               <b><?= V::e($p['name']) ?></b>
-              <?php if ($p['description']): ?><span class="muted small"><?= V::e($p['description']) ?></span><?php endif; ?>
-              <span class="muted small"><?= V::num($p['documents']) ?> documentos · criado em <?= V::date($p['created_at']) ?></span>
+              <span class="proj-d"><?= $p['description'] ? V::e($p['description']) : 'Criado em ' . V::date($p['created_at']) ?></span>
+              <span class="proj-n"><b><?= V::num($p['documents']) ?></b>documentos</span>
             </a>
           <?php endforeach; ?>
         </div>

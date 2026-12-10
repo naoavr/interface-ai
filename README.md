@@ -1,4 +1,4 @@
-# IDDMask v1.7.0 — plataforma intermediária e confidencial entre utilizadores e IA
+# IDDMask v1.8.0 — plataforma intermediária e confidencial entre utilizadores e IA
 
 Deteta e mascara dados confidenciais antes de qualquer envio à IA. Organiza documentos por projetos e pastas, pesquisa localmente com vetores e reidentifica as respostas só para o dono. É multi-utilizador, com isolamento total entre contas, e cada utilizador pode usar a sua própria chave da API Anthropic.
 
@@ -22,7 +22,7 @@ interface-ai/
 │   └── migrations/                atualizações do esquema (1.2.0, 1.5.0, 1.6.0)
 ├── app/                           aplicação PHP (sem frameworks) -> /var/www/iddmask (raiz web)
 │   ├── index.php                  ponto de entrada web
-│   ├── assets/                    CSS, JS e ícone (sem recursos externos)
+│   ├── assets/                    CSS, JS, ícone e fontes (sem recursos externos)
 │   ├── views/                     páginas
 │   ├── lib/                       núcleo (classes) e lib/Web (sessão, páginas)
 │   └── cli/iddmask.php            linha de comandos
@@ -34,6 +34,23 @@ interface-ai/
     ├── backup/                    teste das cópias de segurança
     └── rotate/                    teste da rotação da chave-mestra
 ```
+
+## Alterações na v1.8.0
+
+Interface redesenhada e reorganizada. As funcionalidades e os endereços mantêm-se.
+
+- **Barra lateral fixa** com a área de trabalho (Projetos, Regras de mascaramento, Conta e consumo, Administração).
+  - Dentro de um projeto, mostra o projeto e as suas secções: Documentos, Conversas, Análise e metadados, Definições.
+  - Na Administração, mostra as subpáginas: Contas e limites, Preços, Cópias de segurança, Atualizações.
+  - Na conversa, encolhe para ícones, para dar espaço ao texto.
+- **Projeto**: números numa faixa única; pastas e documentos lado a lado; a pasta de cada documento aparece por baixo do nome; envio de ficheiros mais compacto.
+- **Projetos**: lista com o número de documentos de cada projeto e o formulário de criação ao lado.
+- **Conta e consumo**: primeiro o consumo do mês, depois o acesso e a segurança (chave, 2FA, palavra-passe).
+- **Administração**: a tabela de contas vem primeiro; a autorização da chave da plataforma passa para «Mais».
+- **Entrada**: página em duas colunas, com um exemplo de texto mascarado.
+- Os marcadores (`[PESSOA_1]`) aparecem sempre da mesma forma, como fita de ocultação escura, em toda a plataforma.
+- Tipografia Public Sans (texto) e IBM Plex Mono (marcadores), alojadas na própria plataforma (licença OFL), sem pedidos a serviços externos.
+- Adapta-se a ecrãs pequenos: a barra lateral passa para o topo e as pastas para baixo dos documentos.
 
 ## Alterações na v1.7.0
 

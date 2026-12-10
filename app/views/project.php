@@ -1,5 +1,5 @@
 <?php
-/** IDDMask v1.6.0 — projeto: pastas, números, envio de ficheiros e documentos */
+/** IDDMask v1.8.0 — projeto: pastas, números, envio de ficheiros e documentos */
 defined('IDDMASK') || exit;
 use IDDMask\Web\View as V;
 $pid = (int) $project['id'];
@@ -10,55 +10,16 @@ $topTypes = array_slice($stats['entity_types'], 0, 3);
 $inputAll = (int) $u['input_tokens'] + (int) $u['cache_read'] + (int) $u['cache_write'];
 $cachePct = $inputAll > 0 ? round(100 * (int) $u['cache_read'] / $inputAll) : 0;
 ?>
-<div class="shell">
-  <aside class="side">
-    <div class="field nomb">
-      <span class="label">Projeto</span>
-      <select class="js-goto" aria-label="Mudar de projeto">
-        <?php foreach ($projects as $p): ?>
-          <option value="/p/<?= (int) $p['id'] ?>" <?= (int) $p['id'] === $pid ? 'selected' : '' ?>><?= V::e($p['name']) ?></option>
-        <?php endforeach; ?>
-      </select>
-    </div>
-
+<main class="main">
+  <div class="page-head">
     <div>
-      <div class="label mb6">Pastas</div>
-      <nav class="tree" aria-label="Pastas">
-        <a href="/p/<?= $pid ?>" class="<?= $folderId === null ? 'on' : '' ?>"><span>Todos os documentos</span><span><?= V::num($d['total']) ?></span></a>
-        <a href="/p/<?= $pid ?>?f=0" class="<?= $folderId === 0 ? 'on' : '' ?>"><span>Raiz (sem pasta)</span><span></span></a>
-        <?php foreach ($folders as $f): $depth = substr_count($f['path'], '/'); ?>
-          <a href="/p/<?= $pid ?>?f=<?= (int) $f['id'] ?>" class="depth<?= min($depth, 4) ?> <?= $folderId === (int) $f['id'] ? 'on' : '' ?>">
-            <span><?= V::e($f['name']) ?></span><span><?= V::num($f['documents']) ?></span>
-          </a>
-        <?php endforeach; ?>
-      </nav>
-      <form class="newfolder" method="post" action="/p/<?= $pid ?>/folder">
-        <input type="hidden" name="_csrf" value="<?= V::e($csrf) ?>">
-        <input type="hidden" name="parent" value="<?= (int) ($folderId ?? 0) ?>">
-        <input type="text" name="name" placeholder="<?= $folder ? 'Subpasta de ' . V::e($folder['name']) : 'Nova pasta' ?>" aria-label="Nome da nova pasta" required>
-        <button class="btn sm" type="submit">Criar</button>
-      </form>
+      <div class="crumbs"><a href="/">Projetos</a> / <a href="/p/<?= $pid ?>"><?= V::e($project['name']) ?></a><?= $folder ? ' / ' . V::e($folder['path']) : '' ?></div>
+      <h1><?= $folder ? V::e($folder['name']) : ($folderId === 0 ? 'Raiz do projeto' : 'Todos os documentos') ?></h1>
     </div>
-
-    <div class="side-box">
-      <b>Instruções do projeto</b>
-      <span class="muted"><?= $project['instructions'] ? V::e(mb_strimwidth($project['instructions'], 0, 220, '…')) : 'Sem instruções específicas.' ?></span>
-      <a href="/p/<?= $pid ?>/settings">Definições do projeto</a>
+    <div class="actions">
+      <a class="btn primary" href="/p/<?= $pid ?>/chat">Perguntar ao projeto</a>
     </div>
-  </aside>
-
-  <main class="main">
-    <div class="page-head">
-      <div>
-        <div class="crumbs"><a href="/">Projetos</a> / <?= V::e($project['name']) ?><?= $folder ? ' / ' . V::e($folder['path']) : '' ?></div>
-        <h1><?= $folder ? V::e($folder['name']) : ($folderId === 0 ? 'Raiz do projeto' : 'Todos os documentos') ?></h1>
-      </div>
-      <div class="actions">
-        <a class="btn" href="/p/<?= $pid ?>/settings">Definições</a>
-        <a class="btn" href="/p/<?= $pid ?>/analysis<?= $folderId !== null ? '?f=' . (int) $folderId : '' ?>">Análise e metadados</a>
-        <a class="btn primary" href="/p/<?= $pid ?>/chat">Perguntar ao projeto</a>
-      </div>
-    </div>
+  </div>
 
     <div class="stats">
       <div class="stat"><span>Documentos</span><b><?= V::num($d['total']) ?></b>
@@ -70,37 +31,66 @@ $cachePct = $inputAll > 0 ? round(100 * (int) $u['cache_read'] / $inputAll) : 0;
         <span><?= $cachePct ?>% lido da cache · <?= V::num($u['local_hits']) ?> da cache local<?= (float) $u['cost'] > 0 ? ' · US$ ' . V::num($u['cost'], 2) : '' ?></span></div>
     </div>
 
+    <div class="workspace">
+    <aside class="card folders" aria-label="Pastas">
+      <div class="card-h"><h2>Pastas</h2></div>
+      <div class="card-b">
+      <nav class="tree" aria-label="Pastas">
+        <a href="/p/<?= $pid ?>" class="<?= $folderId === null ? 'on' : '' ?>"><span>Todos os documentos</span><span><?= V::num($d['total']) ?></span></a>
+        <a href="/p/<?= $pid ?>?f=0" class="<?= $folderId === 0 ? 'on' : '' ?>"><span>Raiz (sem pasta)</span><span></span></a>
+        <?php if ($folders): ?><div class="tree-sep"></div><?php endif; ?>
+        <?php foreach ($folders as $f): $depth = substr_count($f['path'], '/'); ?>
+          <a href="/p/<?= $pid ?>?f=<?= (int) $f['id'] ?>" class="depth<?= min($depth, 4) ?> <?= $folderId === (int) $f['id'] ? 'on' : '' ?>">
+            <span><?= V::e($f['name']) ?></span><span><?= V::num($f['documents']) ?></span>
+          </a>
+        <?php endforeach; ?>
+      </nav>
+      </div>
+      <form class="newfolder" method="post" action="/p/<?= $pid ?>/folder">
+        <input type="hidden" name="_csrf" value="<?= V::e($csrf) ?>">
+        <input type="hidden" name="parent" value="<?= (int) ($folderId ?? 0) ?>">
+        <input type="text" name="name" placeholder="<?= $folder ? 'Subpasta de ' . V::e($folder['name']) : 'Nova pasta' ?>" aria-label="Nome da nova pasta" required>
+        <button class="btn sm" type="submit">Criar</button>
+      </form>
+      <div class="side-box">
+        <b>Instruções para a IA</b>
+        <span class="muted"><?= $project['instructions'] ? V::e(mb_strimwidth($project['instructions'], 0, 220, '…')) : 'Sem instruções específicas.' ?></span>
+        <a href="/p/<?= $pid ?>/settings">Alterar nas definições</a>
+      </div>
+    </aside>
+
+    <div class="docs-col">
     <div class="drop js-drop" data-pid="<?= $pid ?>" data-base="<?= V::e($folder['path'] ?? '') ?>" data-max="<?= (int) $maxMb ?>">
-      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#0B6E6E" stroke-width="2" aria-hidden="true"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 001 1h14a1 1 0 001-1v-3"/></svg>
-      <span><strong>Arraste ficheiros ou pastas</strong> para aqui<?= $folder ? ' (entram em «' . V::e($folder['name']) . '»)' : '' ?></span>
+      <span class="drop-ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 001 1h14a1 1 0 001-1v-3"/></svg></span>
+      <span class="drop-t"><strong>Arraste ficheiros ou pastas para aqui<?= $folder ? ' (entram em «' . V::e($folder['name']) . '»)' : '' ?></strong>
+        <span>PDF, Word, Excel, PowerPoint (incl. .doc, .xls, .ppt), OpenDocument, RTF, HTML, TXT, CSV e imagens, até <?= (int) $maxMb ?> MB cada. Ficam cifrados; nada sai do servidor antes de mascarado.</span></span>
       <label class="btn sm">Escolher ficheiros<input class="hidden js-files" type="file" multiple></label>
       <label class="btn sm">Escolher pasta<input class="hidden js-folder" type="file" webkitdirectory multiple></label>
-      <span class="muted small wfull">PDF, Word, Excel, PowerPoint (incl. .doc, .xls, .ppt), OpenDocument, RTF, HTML, TXT, CSV e imagens · até <?= (int) $maxMb ?> MB por ficheiro · ficam cifrados e nada sai do servidor antes de mascarado</span>
     </div>
     <div class="upq js-upq"></div>
 
     <?php $readyHere = count(array_filter($documents, static fn($x) => $x['status'] === 'ready')); ?>
+    <div class="card docs-card">
     <?php if ($readyHere): ?>
     <form class="selbar" id="selform" method="get" action="/p/<?= $pid ?>/chat">
       <span class="muted small js-selcount">Selecione documentos prontos para perguntar só sobre eles.</span>
       <button class="btn sm primary js-selask" type="submit" disabled>Perguntar sobre os selecionados</button>
     </form>
     <?php endif; ?>
-    <div class="card tbl-wrap">
+    <div class="tbl-wrap">
       <?php if (!$documents): ?>
         <div class="empty">Ainda não há documentos aqui.</div>
       <?php else: ?>
       <table class="tbl">
         <thead><tr>
           <th class="sel"><?php if ($readyHere): ?><input type="checkbox" class="js-selall" aria-label="Selecionar todos os documentos prontos"><?php endif; ?></th>
-          <th>Documento</th><th>Pasta</th><th class="num">Páginas</th><th class="num">Entidades</th><th>Estado</th><th class="act">Ações</th>
+          <th>Documento</th><th class="num">Páginas</th><th class="num">Entidades</th><th>Estado</th><th class="act">Ações</th>
         </tr></thead>
         <tbody>
         <?php foreach ($documents as $doc): [$label, $cls] = V::STATUS[$doc['status']] ?? [$doc['status'], 'grey']; ?>
           <tr data-doc="<?= (int) $doc['id'] ?>">
             <td class="sel"><?php if ($doc['status'] === 'ready'): ?><input type="checkbox" class="js-sel" form="selform" name="docs[]" value="<?= (int) $doc['id'] ?>" aria-label="Selecionar <?= V::e($doc['original_name']) ?>"><?php endif; ?></td>
-            <td class="name"><?= V::e($doc['original_name']) ?><div class="muted small"><?= V::bytes((int) $doc['size_bytes']) ?><?= $doc['ocr_used'] ? ' · OCR' : '' ?></div></td>
-            <td class="muted"><?= V::e($doc['folder_path'] ?? '—') ?></td>
+            <td class="name"><?= V::e($doc['original_name']) ?><div class="doc-sub"><?= $doc['folder_path'] ? V::e($doc['folder_path']) . ' · ' : '' ?><?= V::bytes((int) $doc['size_bytes']) ?><?= $doc['ocr_used'] ? ' · OCR' : '' ?></div></td>
             <td class="num"><?= (int) $doc['page_count'] ?: '—' ?></td>
             <td class="num"><?= (int) $doc['entities'] ?: '—' ?></td>
             <td><span class="pill <?= $cls ?> js-status" data-status="<?= V::e($doc['status']) ?>"><?= V::e($label) ?></span>
@@ -121,5 +111,7 @@ $cachePct = $inputAll > 0 ? round(100 * (int) $u['cache_read'] / $inputAll) : 0;
       </table>
       <?php endif; ?>
     </div>
-  </main>
-</div>
+    </div>
+    </div>
+    </div>
+</main>
