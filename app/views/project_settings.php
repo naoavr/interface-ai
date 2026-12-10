@@ -44,14 +44,27 @@ $active = $types ?: $defaultTypes;
       <div class="card-b">
         <div class="field">
           <label for="default_model">Modelo das conversas</label>
-          <input type="text" id="default_model" name="default_model" value="<?= V::e($project['default_model']) ?>" list="models">
-          <datalist id="models"><option value="auto"><option value="claude-haiku-5-5"><option value="claude-sonnet-5-5"><option value="claude-opus-5-5"></datalist>
-          <span class="hint">«auto»: escolhe por pergunta (Haiku para perguntas diretas, Sonnet no geral, Opus para análise exigente) e mantém o mesmo modelo até ao fim de cada conversa, para não perder a cache.</span>
+          <?php $byProv = [];
+          foreach ($models as $mm) { $byProv[$mm['provider']][] = $mm['model']; }
+          $known = array_merge(['auto'], array_column($models, 'model')); ?>
+          <select id="default_model" name="default_model">
+            <option value="auto" <?= $project['default_model'] === 'auto' ? 'selected' : '' ?>>auto (Anthropic: escolhe por pergunta)</option>
+            <?php foreach ($byProv as $pv => $list): ?>
+              <optgroup label="<?= V::e(\IDDMask\Providers::label($pv)) ?>">
+                <?php foreach ($list as $mid): ?><option value="<?= V::e($mid) ?>" <?= $project['default_model'] === $mid ? 'selected' : '' ?>><?= V::e($mid) ?></option><?php endforeach; ?>
+              </optgroup>
+            <?php endforeach; ?>
+            <?php if (!in_array($project['default_model'], $known, true)): ?><option value="<?= V::e($project['default_model']) ?>" selected><?= V::e($project['default_model']) ?> (atual)</option><?php endif; ?>
+          </select>
+          <span class="hint">«auto»: escolhe por pergunta (Haiku para perguntas diretas, Sonnet no geral, Opus para análise exigente) e mantém o mesmo modelo até ao fim de cada conversa, para não perder a cache. Cada pessoa usa a sua chave do fornecedor do modelo escolhido. A lista de modelos é gerida pelo administrador (Modelos e preços).</span>
         </div>
         <div class="field">
           <label for="batch_model">Modelo da análise em massa</label>
-          <input type="text" id="batch_model" name="batch_model" value="<?= V::e($project['batch_model']) ?>" list="models">
-          <span class="hint">Extrair metadados é uma tarefa simples: o Haiku chega e é o mais barato.</span>
+          <select id="batch_model" name="batch_model">
+            <?php $bm = $byProv['anthropic'] ?? []; if (!in_array($project['batch_model'], $bm, true)) { array_unshift($bm, $project['batch_model']); } ?>
+            <?php foreach ($bm as $mid): ?><option value="<?= V::e($mid) ?>" <?= $project['batch_model'] === $mid ? 'selected' : '' ?>><?= V::e($mid) ?></option><?php endforeach; ?>
+          </select>
+          <span class="hint">Só modelos da Anthropic (Batch API, metade do preço). Extrair metadados é uma tarefa simples: o Haiku chega e é o mais barato.</span>
         </div>
         <div class="field">
           <label for="cache_ttl">Duração da cache da Anthropic</label>

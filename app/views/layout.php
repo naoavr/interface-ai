@@ -65,7 +65,7 @@ $link = static function (string $href, string $label, string $ico, bool $on, str
   <div class="navarea">Administração</div>
   <nav class="navgroup" aria-label="Administração">
     <?= $link('/admin', 'Contas e limites', 'account', $view === 'admin') ?>
-    <?= $link('/admin/prices', 'Preços dos modelos', 'prices', $view === 'prices') ?>
+    <?= $link('/admin/prices', 'Modelos e preços', 'prices', $view === 'prices') ?>
     <?= $link('/admin/backups', 'Cópias de segurança', 'backups', $view === 'backups') ?>
     <?= $link('/admin/updates', 'Atualizações', 'updates', $view === 'updates') ?>
   </nav>

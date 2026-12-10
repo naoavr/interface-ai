@@ -407,6 +407,10 @@ final class Pages
             'title' => 'Definições · ' . $project['name'], 'project' => $project, 'projects' => $ws->projects(),
             'types' => $project['mask_types'] ? json_decode((string) $project['mask_types'], true) : null,
             'llm' => $this->app->nlp()->health()['llm'] ?? ['model' => null, 'present' => false],
+            'models' => array_values(array_filter(
+                $this->app->db->all("SELECT model, provider FROM model_prices WHERE active = 1 ORDER BY FIELD(provider, 'anthropic', 'openai', 'gemini', 'mistral', 'local'), input_per_mtok, model"),
+                fn($m) => \IDDMask\Providers::configured($this->app->config, (string) $m['provider'])
+            )),
         ]);
     }
 
@@ -595,7 +599,7 @@ final class Pages
             'title' => 'Análise · ' . $project['name'], 'project' => $project, 'folders' => $ws->folders($pid),
             'batches' => $batch->list($pid), 'rows' => $batch->metadata($pid, $f), 'types' => $batch->types($pid), 'f' => $f,
             'ready' => (int) $this->app->db->value("SELECT COUNT(*) FROM documents WHERE project_id = ? AND status = 'ready'", [$pid]),
-            'prices' => $this->app->db->all('SELECT model FROM model_prices ORDER BY input_per_mtok'),
+            'prices' => $this->app->db->all("SELECT model FROM model_prices WHERE provider = 'anthropic' ORDER BY input_per_mtok"),
         ]);
     }
 
@@ -853,8 +857,13 @@ final class Pages
     public function accountSecurity(): void
     {
         $ws = $this->ws();
+        $platform = [];
+        foreach (\IDDMask\Providers::KEYED as $p) {
+            $platform[$p] = \IDDMask\Providers::platformKey($this->app->config, $p) !== '';
+        }
         Http::render($this->app, 'account_security', [
             'title' => 'Acesso e segurança', 'user' => $this->app->users()->get($ws->userId),
+            'keys' => $this->app->users()->keys($ws->userId), 'platformKeys' => $platform,
             'codesLeft' => $this->app->users()->recoveryCodesLeft($ws->userId),
             'platformAvailable' => $this->app->config->str('anthropic', 'platform_key') !== '',
         ]);
@@ -929,12 +938,17 @@ final class Pages
     {
         $ws = $this->ws();
         $this->action(function () use ($ws) {
-            if (isset($_POST['remove'])) {
-                $this->app->users()->removeApiKey($ws->userId);
-                return 'Chave removida.';
+            $prov = Http::str('provider') ?: 'anthropic';
+            if (!in_array($prov, \IDDMask\Providers::KEYED, true)) {
+                throw new UserError('Fornecedor inválido.');
             }
-            $this->app->users()->setApiKey($ws->userId, (string) ($_POST['api_key'] ?? ''));
-            return 'Chave validada e guardada (cifrada).';
+            $label = \IDDMask\Providers::label($prov);
+            if (isset($_POST['remove'])) {
+                $this->app->users()->removeApiKey($ws->userId, $prov);
+                return "Chave da {$label} removida.";
+            }
+            $this->app->users()->setApiKey($ws->userId, (string) ($_POST['api_key'] ?? ''), true, $prov);
+            return "Chave da {$label} validada e guardada (cifrada).";
         }, '/account/security');
     }
 
@@ -1077,10 +1091,16 @@ final class Pages
     public function prices(): void
     {
         Http::requireAdmin($this->app);
-        Http::render($this->app, 'prices', [
-            'title' => 'Preços dos modelos',
-            'prices' => $this->app->db->all('SELECT * FROM model_prices ORDER BY input_per_mtok DESC, model'),
-        ]);
+        $prices = $this->app->db->all("SELECT * FROM model_prices ORDER BY FIELD(provider, 'anthropic', 'openai', 'gemini', 'mistral', 'local'), input_per_mtok DESC, model");
+        $providers = [];
+        foreach (\IDDMask\Providers::ALL as $id => $x) {
+            $providers[$id] = [
+                'url' => \IDDMask\Providers::configured($this->app->config, $id) ? \IDDMask\Providers::url($this->app->config, $id) : '',
+                'platform' => \IDDMask\Providers::platformKey($this->app->config, $id) !== '',
+                'models' => count(array_filter($prices, static fn($p) => $p['provider'] === $id)),
+            ];
+        }
+        Http::render($this->app, 'prices', ['title' => 'Modelos e preços', 'prices' => $prices, 'providers' => $providers]);
     }
 
     public function pricesSave(): void
@@ -1089,29 +1109,34 @@ final class Pages
         $this->action(function () use ($me) {
             $db = $this->app->db;
             $num = static fn($v) => max(0.0, (float) str_replace(',', '.', (string) $v));
+            $okId = static fn(string $m) => (bool) preg_match('#^[A-Za-z0-9][A-Za-z0-9._:/\-]{1,63}$#', $m);
             foreach ((array) ($_POST['p'] ?? []) as $model => $r) {
-                if (!is_array($r) || !preg_match('/^[a-z0-9._-]{3,64}$/', (string) $model)) {
+                if (!is_array($r) || !$okId((string) $model)) {
                     continue;
                 }
                 if (!empty($r['delete'])) {
                     $db->run('DELETE FROM model_prices WHERE model = ?', [$model]);
                     continue;
                 }
+                $prov = \IDDMask\Providers::valid((string) ($r['provider'] ?? '')) ? (string) $r['provider'] : 'anthropic';
                 $db->run(
-                    'UPDATE model_prices SET input_per_mtok = ?, output_per_mtok = ?, cache_write_mult = ?, cache_write_1h_mult = ?,
+                    'UPDATE model_prices SET provider = ?, input_per_mtok = ?, output_per_mtok = ?, cache_write_mult = ?, cache_write_1h_mult = ?,
                             cache_read_mult = ?, batch_mult = ? WHERE model = ?',
-                    [$num($r['in'] ?? 0), $num($r['out'] ?? 0), $num($r['cw'] ?? 1.25), $num($r['cw1h'] ?? 2), $num($r['cr'] ?? 0.1), $num($r['batch'] ?? 0.5), $model]
+                    [$prov, $num($r['in'] ?? 0), $num($r['out'] ?? 0), $num($r['cw'] ?? 1.25), $num($r['cw1h'] ?? 2), $num($r['cr'] ?? 0.1), $num($r['batch'] ?? 0.5), $model]
                 );
             }
-            $new = strtolower(Http::str('new_model'));
+            $new = Http::str('new_model');
             if ($new !== '') {
-                if (!preg_match('/^[a-z0-9._-]{3,64}$/', $new)) {
-                    throw new UserError('Identificador de modelo inválido (ex.: claude-sonnet-5-5).');
+                if (!$okId($new)) {
+                    throw new UserError('Identificador de modelo inválido (ex.: claude-sonnet-5-5, gpt-…, qwen2.5:14b).');
                 }
+                $prov = \IDDMask\Providers::valid(Http::str('new_provider')) ? Http::str('new_provider') : 'anthropic';
+                $mult = $prov === 'anthropic' ? [1.25, 2, 0.1, 0.5] : [1, 1, 1, 1];
+                $local = $prov === 'local';
                 $db->run(
-                    'INSERT IGNORE INTO model_prices (model, input_per_mtok, output_per_mtok, cache_write_mult, cache_write_1h_mult, cache_read_mult, batch_mult)
-                     VALUES (?, ?, ?, 1.25, 2, 0.1, 0.5)',
-                    [$new, $num($_POST['new_in'] ?? 0), $num($_POST['new_out'] ?? 0)]
+                    'INSERT IGNORE INTO model_prices (model, provider, input_per_mtok, output_per_mtok, cache_write_mult, cache_write_1h_mult, cache_read_mult, batch_mult)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                    array_merge([$new, $prov, $local ? 0 : $num($_POST['new_in'] ?? 0), $local ? 0 : $num($_POST['new_out'] ?? 0)], $mult)
                 );
             }
             $this->app->audit($me['id'], null, 'prices_updated');

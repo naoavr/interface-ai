@@ -490,3 +490,20 @@ body.rail .navproject-sub { display: none; }
 .tbl .inline-fields select { width: auto; min-width: 130px; min-height: 32px; padding: 4px 30px 4px 10px; font-size: 13px; flex: 0 0 auto; }
 .tbl td.act { vertical-align: middle; }
 .navback.top { margin-top: 0; padding-top: 0; border-top: 0; }
+/* v2.3.0 — chaves por fornecedor */
+.keys { display: flex; flex-direction: column; }
+.keyrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; align-items: center; padding: 12px 0; }
+.keyrow + .keyrow { border-top: 1px solid var(--line2); }
+.keyrow:first-child { padding-top: 0; }
+.keyrow-h { grid-column: 1 / -1; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.keyrow .inline-fields { grid-column: 1; }
+.keyrow { grid-template-columns: minmax(0, 1fr) 140px; }
+.keyrow > form.js-confirm { grid-column: 2; justify-self: end; }
+.tbl.prices select { min-width: 150px; min-height: 34px; padding: 4px 30px 4px 10px; font-size: 13px; }
+.tbl.prices td.num input { width: 76px; }
+.list-card .formbar-note { padding-top: 12px; margin-top: 0; border-top: 1px solid var(--line2); }
+.tbl.prices td.num input { width: 66px; }
+.tbl.prices select { min-width: 132px; }
+.tbl.prices td:first-child input { width: 190px; }
+.tbl.prices td.small { white-space: normal; min-width: 0; }
+.tbl.prices th, .tbl.prices td { padding-left: 10px; padding-right: 10px; }

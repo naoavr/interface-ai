@@ -323,8 +323,12 @@ final class Users
     // ------------------------------------------------------------------
     // Chave API própria
     // ------------------------------------------------------------------
-    public function setApiKey(int $userId, string $apiKey, bool $verify = true): void
+    public function setApiKey(int $userId, string $apiKey, bool $verify = true, string $provider = 'anthropic'): void
     {
+        if ($provider !== 'anthropic') {
+            $this->setProviderKey($userId, $provider, $apiKey, $verify);
+            return;
+        }
         $apiKey = trim($apiKey);
         if (!AnthropicClient::looksLikeKey($apiKey)) {
             throw new UserError('Formato de chave inválido (deve começar por "sk-ant-").');
@@ -341,8 +345,51 @@ final class Users
         $this->app->audit($userId, null, 'api_key_set');
     }
 
-    public function removeApiKey(int $userId): void
+    /** v2.3.0: chave própria de OpenAI, Gemini ou Mistral (tabela user_keys). */
+    private function setProviderKey(int $userId, string $provider, string $apiKey, bool $verify): void
     {
+        if (!in_array($provider, Providers::KEYED, true)) {
+            throw new UserError('Fornecedor inválido.');
+        }
+        $apiKey = trim($apiKey);
+        $label = Providers::label($provider);
+        if (!Providers::looksLikeKey($provider, $apiKey)) {
+            throw new UserError("Formato de chave inválido para {$label}.");
+        }
+        if ($verify && !$this->app->llm($provider)->verifyKey($apiKey)) {
+            throw new UserError("A {$label} recusou esta chave.");
+        }
+        $this->get($userId);
+        $this->app->db->run(
+            'INSERT INTO user_keys (user_id, provider, key_enc, key_hint, set_at) VALUES (?, ?, ?, ?, UTC_TIMESTAMP())
+             ON DUPLICATE KEY UPDATE key_enc = VALUES(key_enc), key_hint = VALUES(key_hint), set_at = VALUES(set_at)',
+            [$userId, $provider, $this->app->crypto->sealProviderKey($apiKey, $provider, $userId), '…' . substr($apiKey, -4)]
+        );
+        sodium_memzero($apiKey);
+        $this->app->audit($userId, null, 'api_key_set', ['provider' => $provider]);
+    }
+
+    /** Chaves próprias por fornecedor: [fornecedor => ['hint' => …, 'set_at' => …]] */
+    public function keys(int $userId): array
+    {
+        $out = [];
+        $u = $this->app->db->one('SELECT anthropic_key_hint, anthropic_key_set_at FROM users WHERE id = ?', [$userId]);
+        if ($u && $u['anthropic_key_hint'] !== null) {
+            $out['anthropic'] = ['hint' => $u['anthropic_key_hint'], 'set_at' => $u['anthropic_key_set_at']];
+        }
+        foreach ($this->app->db->all('SELECT provider, key_hint, set_at FROM user_keys WHERE user_id = ?', [$userId]) as $r) {
+            $out[$r['provider']] = ['hint' => $r['key_hint'], 'set_at' => $r['set_at']];
+        }
+        return $out;
+    }
+
+    public function removeApiKey(int $userId, string $provider = 'anthropic'): void
+    {
+        if ($provider !== 'anthropic') {
+            $this->app->db->run('DELETE FROM user_keys WHERE user_id = ? AND provider = ?', [$userId, $provider]);
+            $this->app->audit($userId, null, 'api_key_removed', ['provider' => $provider]);
+            return;
+        }
         $this->app->db->run(
             'UPDATE users SET anthropic_key_enc = NULL, anthropic_key_hint = NULL, anthropic_key_set_at = NULL WHERE id = ?',
             [$userId]
@@ -360,11 +407,14 @@ final class Users
      * $spend = true (pedido pago): recusa se o limite de gasto do mês já foi atingido (Limits).
      * $spend = false: consultas sem custo (estado e resultados de um lote já pago, cancelar).
      */
-    public function resolveApiKey(int $userId, bool $spend = true): array
+    public function resolveApiKey(int $userId, bool $spend = true, string $provider = 'anthropic'): array
     {
         $u = $this->app->db->one('SELECT anthropic_key_enc, allow_platform_key, active FROM users WHERE id = ?', [$userId]);
         if (!$u || !(int) $u['active']) {
             throw new NotFound('Utilizador');
+        }
+        if ($provider !== 'anthropic') {
+            return $this->resolveProviderKey($userId, $spend, $provider, (int) $u['allow_platform_key'] === 1);
         }
         if ($u['anthropic_key_enc'] !== null) {
             if ($spend) {
@@ -379,7 +429,34 @@ final class Users
             }
             return ['key' => $platform, 'source' => 'platform'];
         }
-        throw new UserError('Não tem chave da API Anthropic configurada. Adicione a sua chave nas definições da conta.');
+        throw new UserError('Não tem chave da API Anthropic configurada. Adicione a sua chave em Acesso e segurança.');
+    }
+
+    /** v2.3.0: própria (user_keys), senão da plataforma (app.ini) se autorizada; o servidor local não tem custo nem limite. */
+    private function resolveProviderKey(int $userId, bool $spend, string $provider, bool $allowPlatform): array
+    {
+        $c = $this->app->config;
+        if (!Providers::valid($provider) || !Providers::configured($c, $provider)) {
+            throw new UserError('O fornecedor ' . Providers::label($provider) . ' não está configurado no servidor.');
+        }
+        if ($provider === 'local') {
+            return ['key' => Providers::platformKey($c, 'local'), 'source' => 'local'];
+        }
+        $blob = $this->app->db->value('SELECT key_enc FROM user_keys WHERE user_id = ? AND provider = ?', [$userId, $provider]);
+        if (is_string($blob)) {
+            if ($spend) {
+                $this->app->limits()->assertCanSpend($userId, 'own');
+            }
+            return ['key' => $this->app->crypto->openProviderKey($blob, $provider, $userId), 'source' => 'own'];
+        }
+        $platform = Providers::platformKey($c, $provider);
+        if ($allowPlatform && $platform !== '') {
+            if ($spend) {
+                $this->app->limits()->assertCanSpend($userId, 'platform');
+            }
+            return ['key' => $platform, 'source' => 'platform'];
+        }
+        throw new UserError('Não tem chave da API ' . Providers::label($provider) . ' configurada. Adicione a sua chave em Acesso e segurança.');
     }
 
     /** Apaga a conta e TUDO o que lhe pertence (projetos, documentos, ficheiros). Irreversível. */

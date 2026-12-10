@@ -144,7 +144,8 @@ $modeLabel = ['full' => 'documentos inteiros (em cache)', 'search' => 'excertos 
       <div class="sec">
         <div class="label">Último pedido</div>
         <div class="kv"><span>Modelo</span><b><?= V::e($lastUsage['model']) ?></b></div>
-        <div class="kv"><span>Chave</span><b><?= $lastUsage['key_source'] === 'platform' ? 'da plataforma' : ($lastUsage['key_source'] === 'own' ? 'própria' : '—') ?></b></div>
+        <div class="kv"><span>Fornecedor</span><b><?= V::e(\IDDMask\Providers::label(\IDDMask\Providers::of($app->db, (string) $lastUsage['model']))) ?></b></div>
+        <div class="kv"><span>Chave</span><b><?= ['platform' => 'da plataforma', 'own' => 'própria', 'local' => 'servidor local (sem custo)'][$lastUsage['key_source']] ?? '—' ?></b></div>
         <?php if ((int) $lastUsage['from_local_cache']): ?>
           <div class="kv"><span>Cache local</span><b class="acc">resposta reutilizada · 0 tokens</b></div>
         <?php else: ?>

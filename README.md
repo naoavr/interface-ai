@@ -35,6 +35,23 @@ interface-ai/
     └── rotate/                    teste da rotação da chave-mestra
 ```
 
+## Alterações na v2.3.0
+
+Vários fornecedores de IA: **Anthropic**, **OpenAI**, **Google Gemini**, **Mistral** e **servidor local** compatível com OpenAI (Ollama, vLLM, LM Studio).
+
+- **Modelos**: a lista vive em **Administração › Modelos e preços**, com o fornecedor e o preço de cada modelo. O que lá estiver aparece nas definições do projeto, agrupado por fornecedor. O ID do modelo é exatamente o que a API do fornecedor espera (no servidor local, o nome de `ollama list`).
+- **Chaves**: em **Acesso e segurança**, cada pessoa guarda uma chave por fornecedor, cifrada e validada na API antes de ser gravada. Sem chave própria, usa a chave da plataforma desse fornecedor, se existir no `app.ini` e o administrador o tiver autorizado.
+- **Servidor local**: sem chave, sem custo e sem contar para os limites de gasto. O consumo mostra «servidor local». O mascaramento aplica-se na mesma.
+- **Mascaramento igual em todos os fornecedores**: só saem marcadores e a resposta é reposta com os valores reais, também em streaming.
+- **Diferenças entre fornecedores**:
+  - O prompt caching explícito só existe na Anthropic. Nos outros, a cache é automática do fornecedor e os tokens lidos da cache entram no custo pelo multiplicador «Leitura cache».
+  - A análise em massa (Batch API) só aceita modelos da Anthropic.
+  - O modelo «auto» escolhe entre os modelos da Anthropic.
+  - Numa conversa com outro fornecedor, o resumo das mensagens antigas é feito com o modelo da conversa.
+- **Configuração** (`app.ini`): secções `[openai]`, `[gemini]` e `[mistral]` com `api_url` e `platform_key`, e `[local]` com `api_url` (ex.: `http://127.0.0.1:11434/v1` para o Ollama) e `api_key` opcional. O atualizador acrescenta as secções em falta, vazias.
+- Linha de comandos: `user:key <email> --provider=openai|gemini|mistral`.
+- Migração 2.3.0: `model_prices.provider`, tabela `user_keys` (chaves por fornecedor, incluídas na rotação da chave-mestra) e origem `local` no consumo.
+
 ## Alterações na v2.2.2
 
 Deteção de segredos (tipo novo **Segredo**, ativo por omissão).
@@ -656,6 +673,7 @@ Funcionalidades da v1.7.0 no browser (17 verificações): resposta em streaming 
 FAKE_LOG=/tmp/anthropic.log BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/ui/ui_v17_test.py
 BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/ui/ui_v21_test.py
 BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/ui/ui_v22_test.py
+FAKE_LOG=/tmp/anthropic.log BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/ui/ui_v23_test.py   # precisa de [openai] e [local] a apontar para http://127.0.0.1:9912/v1
 ```
 
 O teste de ponta a ponta tem agora 49 verificações, incluindo os limites (recusa, cache local, chave da plataforma, sem conversas vazias).

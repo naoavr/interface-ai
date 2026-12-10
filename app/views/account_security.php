@@ -1,5 +1,5 @@
 <?php
-/** IDDMask v2.2.0 — acesso e segurança: chave da API, verificação em dois passos e palavra-passe */
+/** IDDMask v2.3.0 — acesso e segurança: chaves das APIs (por fornecedor), verificação em dois passos e palavra-passe */
 defined('IDDMASK') || exit;
 use IDDMask\Web\View as V;
 ?>
@@ -12,28 +12,37 @@ use IDDMask\Web\View as V;
   <section class="card">
     <div class="setrow">
       <div>
-        <h2>Chave da API Anthropic
-          <?php if ($user['has_own_key']): ?><span class="pill ok">Chave própria ativa</span>
-          <?php elseif ((int) $user['allow_platform_key'] && $platformAvailable): ?><span class="pill info">A usar a chave da plataforma</span>
-          <?php else: ?><span class="pill warn">Sem chave</span><?php endif; ?></h2>
-        <p class="setrow-d">A chave fica cifrada no servidor e só é usada nos seus pedidos, também nos projetos partilhados consigo. Os custos são faturados pela Anthropic na conta dessa chave. Crie uma chave em console.anthropic.com.</p>
+        <h2>Chaves das APIs de IA</h2>
+        <p class="setrow-d">Cada chave fica cifrada no servidor e só é usada nos seus pedidos, também nos projetos partilhados consigo. Os custos são faturados por cada fornecedor na conta da chave. O fornecedor usado depende do modelo escolhido no projeto. Sem chave própria, usa a da plataforma, se o administrador o autorizou.</p>
       </div>
-      <div>
-        <?php if ($user['has_own_key']): ?>
-          <p class="small">Chave terminada em <span class="mono"><?= V::e($user['anthropic_key_hint']) ?></span>, guardada em <?= V::date($user['anthropic_key_set_at']) ?>.</p>
-        <?php endif; ?>
-        <form class="inline-fields" method="post" action="/account/key">
-          <input type="hidden" name="_csrf" value="<?= V::e($csrf) ?>">
-          <label class="sr" for="api_key"><?= $user['has_own_key'] ? 'Substituir por outra chave' : 'A sua chave' ?></label>
-          <input type="password" id="api_key" name="api_key" placeholder="<?= $user['has_own_key'] ? 'Nova chave sk-ant-…' : 'sk-ant-…' ?>" autocomplete="off" required>
-          <button class="btn primary" type="submit">Validar e guardar</button>
-        </form>
-        <?php if ($user['has_own_key']): ?>
-          <form class="js-confirm mt12" data-confirm="Remover a chave? Os pedidos à IA deixam de funcionar até adicionar outra." method="post" action="/account/key">
-            <input type="hidden" name="_csrf" value="<?= V::e($csrf) ?>"><input type="hidden" name="remove" value="1">
-            <button class="btn danger sm" type="submit">Remover chave</button>
+      <div class="keys">
+        <?php foreach (\IDDMask\Providers::KEYED as $pv):
+            $k = $keys[$pv] ?? null;
+            $plat = (int) $user['allow_platform_key'] && ($pv === 'anthropic' ? $platformAvailable : !empty($platformKeys[$pv]));
+            $px = \IDDMask\Providers::ALL[$pv];
+            $fid = $pv === 'anthropic' ? 'api_key' : 'api_key_' . $pv; ?>
+        <div class="keyrow">
+          <div class="keyrow-h">
+            <b><?= V::e($px['label']) ?></b>
+            <?php if ($k): ?><span class="pill ok">Chave própria ativa</span>
+            <?php elseif ($plat): ?><span class="pill info">A usar a chave da plataforma</span>
+            <?php else: ?><span class="pill grey">Sem chave</span><?php endif; ?>
+            <?php if ($k): ?><span class="muted small">terminada em <span class="mono"><?= V::e($k['hint']) ?></span>, guardada em <?= V::date($k['set_at']) ?></span><?php endif; ?>
+          </div>
+          <form class="inline-fields" method="post" action="/account/key">
+            <input type="hidden" name="_csrf" value="<?= V::e($csrf) ?>"><input type="hidden" name="provider" value="<?= $pv ?>">
+            <label class="sr" for="<?= $fid ?>">Chave <?= V::e($px['label']) ?></label>
+            <input type="password" id="<?= $fid ?>" name="api_key" placeholder="<?= $k ? 'Nova chave ' : '' ?><?= V::e($px['key_hint']) ?> (<?= V::e($px['console']) ?>)" autocomplete="off" required>
+            <button class="btn<?= $pv === 'anthropic' ? ' primary' : '' ?>" type="submit">Validar e guardar</button>
           </form>
-        <?php endif; ?>
+          <?php if ($k): ?>
+            <form class="js-confirm" data-confirm="Remover a chave da <?= V::e($px['label']) ?>? Os pedidos a modelos deste fornecedor deixam de funcionar até adicionar outra." method="post" action="/account/key">
+              <input type="hidden" name="_csrf" value="<?= V::e($csrf) ?>"><input type="hidden" name="provider" value="<?= $pv ?>"><input type="hidden" name="remove" value="1">
+              <button class="btn danger sm" type="submit">Remover chave</button>
+            </form>
+          <?php endif; ?>
+        </div>
+        <?php endforeach; ?>
       </div>
     </div>
 

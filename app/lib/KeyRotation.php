@@ -6,6 +6,7 @@
  * chave-mestra:
  *   projects.key_enc          (AD pkey|<user_id>)
  *   users.anthropic_key_enc   (AD akey|<user_id>)
+ *   user_keys.key_enc         (AD akey|<fornecedor>|<user_id>, v2.3.0)
  *   users.totp_secret_enc     (AD totp|<user_id>)
  *   mask_rules.term_enc/hash  (chave derivada por utilizador)
  * Os documentos, entidades, ficheiros e blocos estão cifrados com as chaves de
@@ -58,6 +59,15 @@ final class KeyRotation
                     $n['totp']++;
                 }
             }
+            foreach ($db->all('SELECT user_id, provider, key_enc FROM user_keys FOR UPDATE') as $k) {
+                if (Crypto::blobVersion($k['key_enc']) === $to) {
+                    continue;
+                }
+                $ad = "akey|{$k['provider']}|{$k['user_id']}";
+                $db->run('UPDATE user_keys SET key_enc = ? WHERE user_id = ? AND provider = ?',
+                    [$new->wrap($old->unwrap($k['key_enc'], $ad), $ad), (int) $k['user_id'], $k['provider']]);
+                $n['api_keys']++;
+            }
             // regras: sem byte de versão, recifram-se sempre (openRuleTerm tenta todas as versões)
             foreach ($db->all('SELECT id, user_id, term_enc FROM mask_rules FOR UPDATE') as $r) {
                 $uid = (int) $r['user_id'];
@@ -104,6 +114,14 @@ final class KeyRotation
                 } catch (\Throwable $e) {
                     $errors[] = "utilizador {$u['id']} ({$label}): {$e->getMessage()}";
                 }
+            }
+        }
+        foreach ($db->all('SELECT user_id, provider, key_enc FROM user_keys') as $k) {
+            $count($versions['chaves API'], $k['key_enc']);
+            try {
+                $c->unwrap($k['key_enc'], "akey|{$k['provider']}|{$k['user_id']}");
+            } catch (\Throwable $e) {
+                $errors[] = "utilizador {$k['user_id']} (chave {$k['provider']}): {$e->getMessage()}";
             }
         }
         $versions['regras'] = [];

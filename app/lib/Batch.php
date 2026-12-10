@@ -81,6 +81,9 @@ TXT;
         if (!preg_match('/^[a-z0-9._-]{3,64}$/', $model)) {
             throw new UserError('Modelo inválido.');
         }
+        if (Providers::of($this->db, $model) !== 'anthropic') {
+            throw new UserError('A análise em massa só funciona com modelos da Anthropic (Batch API).');
+        }
         if ($this->db->value(
             "SELECT COUNT(*) FROM batches WHERE project_id = ? AND status IN ('submitted','in_progress')", [$projectId]
         )) {

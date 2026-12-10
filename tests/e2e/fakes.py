@@ -1,4 +1,9 @@
-"""IDDMask v1.5.0 — servidores falsos para testes: Ollama (11434) e API Anthropic (9911).
+"""IDDMask v2.3.0 — servidores falsos para testes: Ollama (11434), API Anthropic (9911) e API compatível
+com OpenAI (9912: OpenAI, Gemini, Mistral e servidor local).
+
+Compatível com OpenAI (9912):
+  GET  /v1/models                       200 se a chave tiver "valid" (ou sem chave: servidor local), senão 401
+  POST /v1/chat/completions             responde com os marcadores recebidos; stream: true em SSE "data:" com usage no fim
 
 Anthropic falsa:
   GET  /v1/models                       200 se a chave começar por sk-ant-valid, senão 401
@@ -161,7 +166,60 @@ class Anthropic(Base):
         ev("message_stop", {"type": "message_stop"})
 
 
-for port, h in ((11434, Ollama), (9911, Anthropic)):
+class OpenAICompat(Base):
+    def _key(self):
+        a = self.headers.get("authorization", "")
+        return a[7:] if a.lower().startswith("bearer ") else ""
+
+    def do_GET(self):
+        k = self._key()
+        if self.path.startswith("/v1/models"):
+            ok = k == "" or "valid" in k
+            return self._j(200 if ok else 401, {"data": [{"id": "gpt-teste"}]} if ok else {"error": {"message": "Incorrect API key"}})
+        self._j(404, {"error": {"message": "not found"}})
+
+    def do_POST(self):
+        k = self._key()
+        raw = self.rfile.read(int(self.headers.get("Content-Length", 0) or 0))
+        body = json.loads(raw) if raw else {}
+        with open(LOG, "ab") as f:
+            f.write(json.dumps({"key": k, "path": "openai:" + self.path, "body": body}).encode() + b"\n")
+        if k and "valid" not in k:
+            return self._j(401, {"error": {"message": "Incorrect API key"}})
+        if self.path != "/v1/chat/completions":
+            return self._j(404, {"error": {"message": "not found"}})
+        if body.get("model") == "nao-existe":
+            return self._j(404, {"error": {"message": "The model does not exist"}})
+        rawt = raw.decode()
+        sys_txt = next((m["content"] for m in body["messages"] if m["role"] == "system"), "")
+        toks = sorted(set(TOKEN_RE.findall(rawt)))
+        if sys_txt.startswith("Resume a conversa"):
+            ans = "Resumo de teste: falou-se de " + ", ".join(toks[:4]) + "."
+        else:
+            ans = "Resposta compatível. Marcadores vistos: " + ", ".join(toks[:6])
+        usage = {"prompt_tokens": 120, "completion_tokens": 30, "total_tokens": 150, "prompt_tokens_details": {"cached_tokens": 100}}
+        if body.get("stream"):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            for i in range(0, len(ans), 3):
+                ch = {"id": "c1", "object": "chat.completion.chunk", "model": body["model"],
+                      "choices": [{"index": 0, "delta": {"content": ans[i:i + 3]}, "finish_reason": None}]}
+                self.wfile.write(f"data: {json.dumps(ch)}\n\n".encode()); self.wfile.flush()
+                __import__("time").sleep(0.02)
+            last = {"id": "c1", "object": "chat.completion.chunk", "model": body["model"],
+                    "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}
+            self.wfile.write(f"data: {json.dumps(last)}\n\n".encode())
+            if (body.get("stream_options") or {}).get("include_usage"):
+                self.wfile.write(f"data: {json.dumps({'id': 'c1', 'choices': [], 'usage': usage})}\n\n".encode())
+            self.wfile.write(b"data: [DONE]\n\n"); self.wfile.flush()
+            return
+        self._j(200, {"id": "c1", "object": "chat.completion", "model": body["model"],
+                      "choices": [{"index": 0, "message": {"role": "assistant", "content": ans}, "finish_reason": "stop"}],
+                      "usage": usage})
+
+
+for port, h in ((11434, Ollama), (9911, Anthropic), (9912, OpenAICompat)):
     threading.Thread(target=ThreadingHTTPServer(("127.0.0.1", port), h).serve_forever, daemon=True).start()
 print("fakes ok", flush=True)
 threading.Event().wait()

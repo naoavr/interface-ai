@@ -7,7 +7,7 @@
  *
  *   php iddmask.php user:add <email> <nome> [--admin] [--platform-key]   (pede a palavra-passe)
  *   php iddmask.php user:list
- *   php iddmask.php user:key <email>                 define a chave API própria (pede a chave)
+ *   php iddmask.php user:key <email> [--provider=openai|gemini|mistral]   define a chave API própria (pede a chave; Anthropic por omissão)
  *   php iddmask.php user:key <email> --remove
  *   php iddmask.php user:platform <email> on|off     autoriza/retira a chave da plataforma
  *   php iddmask.php user:limit <email> <usd>|off     limite de gasto mensal (ex.: 25)
@@ -254,13 +254,17 @@ try {
             break;
 
         case 'user:key':
-            need($pos, 1, 'user:key <email> [--remove] [--no-verify]');
+            need($pos, 1, 'user:key <email> [--provider=anthropic|openai|gemini|mistral] [--remove] [--no-verify]');
             $uid = userId($app, $pos[0]);
+            $prov = is_string($flags['provider'] ?? null) ? $flags['provider'] : 'anthropic';
+            if (!in_array($prov, \IDDMask\Providers::KEYED, true)) {
+                fail('fornecedor inválido (anthropic, openai, gemini, mistral)');
+            }
             if (isset($flags['remove'])) {
-                $app->users()->removeApiKey($uid);
+                $app->users()->removeApiKey($uid, $prov);
                 out('Chave removida.');
             } else {
-                $app->users()->setApiKey($uid, secret('Chave API Anthropic: '), !isset($flags['no-verify']));
+                $app->users()->setApiKey($uid, secret('Chave API ' . \IDDMask\Providers::label($prov) . ': '), !isset($flags['no-verify']), $prov);
                 out('Chave guardada (cifrada).');
             }
             break;

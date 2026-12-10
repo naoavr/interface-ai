@@ -7,7 +7,8 @@
  *     ├─ chave de cada projeto   (projects.key_enc,       AD = "pkey|<user_id>")
  *     │    ├─ subchave "enc"     cifra valores, variantes, staging e ficheiros
  *     │    └─ subchave "mac"     HMAC dos valores normalizados (mesmo valor -> mesmo marcador)
- *     ├─ chave API de cada utilizador (users.anthropic_key_enc, AD = "akey|<user_id>")
+ *     ├─ chave API de cada utilizador (users.anthropic_key_enc, AD = "akey|<user_id>";
+ *     │    v2.3.0: outros fornecedores em user_keys.key_enc, AD = "akey|<fornecedor>|<user_id>")
  *     └─ subchaves por utilizador para as regras de mascaramento (KDF com o user_id)
  *
  * O AD (dados associados) liga cada blob à sua linha: copiar um valor cifrado
@@ -146,6 +147,17 @@ final class Crypto
     public function openApiKey(string $blob, int $userId): string
     {
         return $this->unwrap($blob, "akey|{$userId}");
+    }
+
+    /** v2.3.0: chave própria de outro fornecedor (user_keys). */
+    public function sealProviderKey(string $apiKey, string $provider, int $userId): string
+    {
+        return $this->wrap($apiKey, "akey|{$provider}|{$userId}");
+    }
+
+    public function openProviderKey(string $blob, string $provider, int $userId): string
+    {
+        return $this->unwrap($blob, "akey|{$provider}|{$userId}");
     }
 
     // ------------------------------------------------------------------

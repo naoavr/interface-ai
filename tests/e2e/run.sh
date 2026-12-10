@@ -9,6 +9,8 @@
 #               platform_key = sk-ant-platform-xxxxxxxxxxxxxxxxxxxxxxxxxxxx
 #   [db] … uma base de dados VAZIA
 #   [app] batch_poll_delay = 0   (para o worker consultar o lote de imediato)
+#   v2.3.0 (opcional; sem isto a secção de fornecedores é ignorada):
+#   [openai] api_url = http://127.0.0.1:9912/v1     [local] api_url = http://127.0.0.1:9912/v1
 #
 # Uso: IDDMASK_CONFIG=/caminho/teste.ini FAKE_LOG=/caminho/anthropic.log tests/e2e/run.sh
 # =====================================================================
@@ -235,6 +237,44 @@ expect "palavra-passe do URL não sai" "$(grep -c 'S3gr3d0Xpto' "$FAKE_LOG")" "^
 expect "chave de API não sai" "$(grep -c 'sk-ant-api03-ZyXw' "$FAKE_LOG")" "^0$"
 expect "palavra-passe na pergunta não sai" "$(grep -c 'Ver@o2026Xyz' "$FAKE_LOG")" "^0$"
 expect "segredos substituídos por marcadores" "$(grep -c 'SEGREDO_' "$FAKE_LOG")" "^[1-9]"
+
+echo "== v2.3.0: vários fornecedores"
+if grep -q '9912' "$IDDMASK_CONFIG"; then
+  SQL() { php -r 'require "'"${ROOT}"'/app/lib/bootstrap.php"; $a = IDDMask\App::boot(); $a->db->run($argv[1]);' "$1"; }
+  SQL "INSERT INTO model_prices (model, provider, input_per_mtok, output_per_mtok, cache_write_mult, cache_write_1h_mult, cache_read_mult, batch_mult) VALUES ('gpt-teste', 'openai', 2, 8, 1, 1, 0.25, 1), ('modelo-local', 'local', 0, 0, 1, 1, 1, 1)"
+  PO=$($C project:add ana@teste.pt "Projeto OpenAI" --no-review --model=gpt-teste | grep -o '[0-9]\+')
+  $C doc:add ana@teste.pt "$PO" "$TMP/A/Contratos/2026/contrato.txt" >/dev/null; $C worker --once >/dev/null
+  expect "sem chave da OpenAI: recusado" "$($C ask ana@teste.pt "$PO" "Quem é o Carlos Manuel Ribeiro?" 2>&1)" "chave da API OpenAI"
+  expect "chave da OpenAI recusada pela API" "$(IDDMASK_SECRET=sk-oa-wrong-xxxxxxxxxxxxxxxxxxxxxx $C user:key ana@teste.pt --provider=openai 2>&1)" "recusou"
+  expect "chave da OpenAI aceite" "$(IDDMASK_SECRET=sk-oa-valid-xxxxxxxxxxxxxxxxxxxxxx $C user:key ana@teste.pt --provider=openai 2>&1)" "guardada"
+  : > "$FAKE_LOG"
+  OUT=$($C ask ana@teste.pt "$PO" "Quem é o Carlos Manuel Ribeiro e qual o IBAN?" 2>&1)
+  expect "pergunta respondida pela OpenAI" "$OUT" "Resposta compatível"
+  expect "resposta com valores reais" "$OUT" "Carlos Manuel Ribeiro"
+  expect "pedido foi à API compatível" "$(grep -c 'openai:/v1/chat/completions' "$FAKE_LOG")" "^1$"
+  expect "nada de valores reais na OpenAI" "$(grep -c -E 'Ribeiro|123456789|PT50 0002' "$FAKE_LOG")" "^0$"
+  expect "marcadores enviados à OpenAI" "$(grep -c 'PESSOA_' "$FAKE_LOG")" "^[1-9]"
+  expect "sem cache_control da Anthropic" "$(grep -c 'cache_control' "$FAKE_LOG")" "^0$"
+  expect "chave própria da Ana usada" "$(grep -o '"key": "[^"]*"' "$FAKE_LOG" | head -1)" "sk-oa-valid"
+  expect "uso: 20 de entrada + 100 lidos da cache" "$(DB "SELECT CONCAT(input_tokens, '/', cache_read_tokens) FROM api_usage WHERE model='gpt-teste' ORDER BY id DESC LIMIT 1")" "^20/100$"
+  expect "custo calculado pelo preço do modelo" "$(DB "SELECT cost_usd FROM api_usage WHERE model='gpt-teste' ORDER BY id DESC LIMIT 1")" "^0.00033"
+  STREAM=$(php -r 'require "'"${ROOT}"'/app/lib/bootstrap.php"; $a = IDDMask\App::boot(); $ws = $a->workspace((int) $a->db->value("SELECT id FROM users WHERE email = ?", ["ana@teste.pt"])); $parts = []; $ws->chat()->ask((int) $argv[1], "Streaming: o Carlos Manuel Ribeiro tem telemóvel?", ["on_text" => function ($t) use (&$parts) { $parts[] = $t; }]); echo count($parts), "|", implode("", $parts);' "$PO")
+  expect "streaming em vários pedaços" "$STREAM" "^[2-9][0-9]*|"
+  expect "streaming com valores reais e sem marcadores" "$(echo "$STREAM" | grep -c 'Carlos Manuel Ribeiro')$(echo "$STREAM" | grep -c 'PESSOA_')" "^10$"
+  expect "análise em massa recusa modelos de outros fornecedores" "$($C analysis ana@teste.pt "$PO" --model=gpt-teste 2>&1)" "só funciona com modelos da Anthropic"
+  SQL "UPDATE projects SET default_model = 'modelo-local' WHERE id = $PO"
+  $C project:share ana@teste.pt "$PO" carla@teste.pt leitor >/dev/null
+  $C user:platform carla@teste.pt off >/dev/null
+  $C user:limit carla@teste.pt 0.000001 >/dev/null
+  OUT=$($C ask carla@teste.pt "$PO" "Pergunta local: quem é o Carlos Manuel Ribeiro?" 2>&1)
+  expect "servidor local: sem chave nem limite" "$OUT" "Resposta compatível"
+  expect "servidor local: sem custo, origem local" "$(DB "SELECT CONCAT(key_source, '/', cost_usd) FROM api_usage a JOIN users u ON u.id=a.user_id WHERE u.email='carla@teste.pt' AND a.model='modelo-local' ORDER BY a.id DESC LIMIT 1")" "^local/0.000000$"
+  $C user:limit carla@teste.pt off >/dev/null
+  expect "chave da OpenAI removida" "$($C user:key ana@teste.pt --provider=openai --remove)" "removida"
+  expect "sem a chave, a OpenAI volta a recusar" "$(SQL "UPDATE projects SET default_model = 'gpt-teste' WHERE id = $PO"; $C ask ana@teste.pt "$PO" "Outra pergunta OpenAI?" 2>&1)" "chave da API OpenAI"
+else
+  echo "  (sem [openai]/[local] no app.ini de teste: secção ignorada)"
+fi
 
 echo "== apagar conta"
 expect "conta do Bruno apagada" "$($C user:delete bruno@teste.pt --yes)" "apagada"

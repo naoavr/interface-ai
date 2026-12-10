@@ -24,7 +24,7 @@
 # =====================================================================
 set -euo pipefail
 
-IDD_VERSION="2.2.2"
+IDD_VERSION="2.3.0"
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 APP_USER="iddmask"
@@ -390,6 +390,26 @@ default_model = claude-sonnet-5-5
 max_tokens = 4096
 timeout = 300
 
+; Outros fornecedores (v2.3.0). Os modelos de cada um são acrescentados em
+; Administração › Modelos e preços. Sem platform_key, cada pessoa usa a sua chave.
+[openai]
+api_url = https://api.openai.com/v1
+platform_key =
+
+[gemini]
+api_url = https://generativelanguage.googleapis.com/v1beta/openai
+platform_key =
+
+[mistral]
+api_url = https://api.mistral.ai/v1
+platform_key =
+
+[local]
+; servidor próprio compatível com OpenAI, sem custo (ex.: Ollama http://127.0.0.1:11434/v1)
+; vazio = desligado
+api_url =
+api_key =
+
 [models]
 ; modelos usados quando um projeto tem o modelo «auto» (e para resumir conversas longas)
 fast = claude-haiku-5-5
@@ -434,6 +454,24 @@ fi
 if ! grep -q '^\[web\]' "$APP_INI"; then
   { echo; echo "[web]"; echo "; endereço público (o do túnel Cloudflare): usado nas ligações dos emails"; echo "base_url ="; } >> "$APP_INI"
 fi
+# v2.3.0: outros fornecedores de IA (desligados até haver chave ou endereço)
+for SEC in openai gemini mistral local; do
+  if ! grep -q "^\[${SEC}\]" "$APP_INI"; then
+    case "$SEC" in
+      openai)  URLV="https://api.openai.com/v1" ;;
+      gemini)  URLV="https://generativelanguage.googleapis.com/v1beta/openai" ;;
+      mistral) URLV="https://api.mistral.ai/v1" ;;
+      local)   URLV="" ;;
+    esac
+    if [ "$SEC" = "local" ]; then
+      { echo; echo "[local]"; echo "; servidor próprio compatível com OpenAI, sem custo (ex.: Ollama http://127.0.0.1:11434/v1); vazio = desligado"
+        echo "api_url ="; echo "api_key ="; } >> "$APP_INI"
+    else
+      { echo; echo "[${SEC}]"; echo "api_url = ${URLV}"; echo "platform_key ="; } >> "$APP_INI"
+    fi
+    c_ok "Secção [${SEC}] acrescentada a ${APP_INI} (por configurar)"
+  fi
+done
 chown root:"$APP_USER" "$APP_INI"
 chmod 0640 "$APP_INI"
 

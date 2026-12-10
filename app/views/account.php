@@ -39,7 +39,7 @@ foreach ($usage as $r) {
           <td><?= V::e(date('d/m', strtotime((string) $r['day']))) ?></td>
           <td><?= V::e($projectNames[$r['project_id']] ?? '(apagado)') ?></td>
           <td class="mono"><?= V::e($r['model']) ?></td>
-          <td><?= ['own' => 'própria', 'platform' => 'plataforma', 'none' => 'cache local'][$r['key_source']] ?? V::e($r['key_source']) ?></td>
+          <td><?= ['own' => 'própria', 'platform' => 'plataforma', 'none' => 'cache local', 'local' => 'servidor local'][$r['key_source']] ?? V::e($r['key_source']) ?></td>
           <td class="num"><?= V::num($r['requests']) ?></td>
           <td class="num"><?= V::num($r['input_tokens']) ?></td>
           <td class="num"><?= V::num($r['cache_read_tokens']) ?></td>

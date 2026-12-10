@@ -15,6 +15,8 @@ final class App
     public Crypto $crypto;
     private ?NlpClient $nlp = null;
     private ?AnthropicClient $anthropic = null;
+    /** @var array<string, OpenAiClient> */
+    private array $llm = [];
     public string $storageDir;
 
     public function __construct(Config $config, ?Db $db = null)
@@ -39,6 +41,15 @@ final class App
     public function anthropic(): AnthropicClient
     {
         return $this->anthropic ??= new AnthropicClient($this->config);
+    }
+
+    /** v2.3.0: cliente do fornecedor (Anthropic nativo; os outros pela API compatível com OpenAI). */
+    public function llm(string $provider): AnthropicClient|OpenAiClient
+    {
+        if ($provider === 'anthropic') {
+            return $this->anthropic();
+        }
+        return $this->llm[$provider] ??= new OpenAiClient($this->config, $provider);
     }
 
     public function setNlp(NlpClient $n): void

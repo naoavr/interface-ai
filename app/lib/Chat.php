@@ -148,7 +148,7 @@ TXT;
         );
         if (count($history) > self::HISTORY_MAX) {
             $old = array_slice($history, 0, count($history) - self::HISTORY_KEEP);
-            $new = $this->summarize($projectId, $convId, $summary, $old);
+            $new = $this->summarize($projectId, $convId, $summary, $old, $model);
             if ($new !== null) {
                 $summary = $new;
                 $history = array_slice($history, -self::HISTORY_KEEP);
@@ -199,14 +199,16 @@ TXT;
             $cost = 0.0;
         } else {
             try {
-                $key = $this->app->users()->resolveApiKey($this->ws->userId);
+                $provider = Providers::of($this->db, $model);
+                $key = $this->app->users()->resolveApiKey($this->ws->userId, true, $provider);
                 $keySource = $key['source'];
+                $client = $this->app->llm($provider);
                 if (isset($opt['on_text']) && is_callable($opt['on_text'])) {
                     // streaming: cada pedaço sai já reidentificado, sem cortar marcadores a meio
                     $su = new StreamUnmasker($masker);
                     $onText = $opt['on_text'];
                     try {
-                        $res = $this->app->anthropic()->messagesStream($key['key'], $payload, static function (string $t) use ($su, $onText) {
+                        $res = $client->messagesStream($key['key'], $payload, static function (string $t) use ($su, $onText) {
                             $out = $su->push($t);
                             if ($out !== '') {
                                 $onText($out);
@@ -220,7 +222,7 @@ TXT;
                         $onText($rest);
                     }
                 } else {
-                    $res = $this->app->anthropic()->messages($key['key'], $payload, $opt['tick'] ?? null);
+                    $res = $client->messages($key['key'], $payload, $opt['tick'] ?? null);
                     sodium_memzero($key['key']);
                 }
             } catch (\Throwable $e) {
@@ -265,7 +267,7 @@ TXT;
                  (int) $usage['cache_creation_input_tokens'], (int) $usage['cache_read_input_tokens'], $fromCache ? 1 : 0, $cost]
             );
         });
-        if (!$fromCache) {
+        if (!$fromCache && $keySource !== 'local') {
             $this->app->limits()->afterSpend($this->ws->userId, $keySource);
         }
         $this->app->audit($this->ws->userId, $projectId, 'send_to_ai', [
@@ -323,16 +325,18 @@ TXT;
     }
 
     /** Resume mensagens antigas com o modelo rápido; devolve o resumo novo ou null se falhar. */
-    private function summarize(int $projectId, int $convId, string $previous, array $old): ?string
+    private function summarize(int $projectId, int $convId, string $previous, array $old, string $chatModel = ''): ?string
     {
         $text = ($previous !== '' ? "Resumo anterior:\n{$previous}\n\n" : '') . "Mensagens a resumir:\n";
         foreach ($old as $m) {
             $text .= ($m['role'] === 'user' ? 'Utilizador: ' : 'Assistente: ') . $m['content_masked'] . "\n\n";
         }
-        $model = $this->app->config->str('models', 'fast', 'claude-haiku-5-5');
+        // v2.3.0: resume com o modelo rápido da Anthropic se a conversa for na Anthropic; senão com o próprio modelo
+        $provider = $chatModel !== '' ? Providers::of($this->db, $chatModel) : 'anthropic';
+        $model = $provider === 'anthropic' ? $this->app->config->str('models', 'fast', 'claude-haiku-5-5') : $chatModel;
         try {
-            $key = $this->app->users()->resolveApiKey($this->ws->userId);
-            $res = $this->app->anthropic()->messages($key['key'], [
+            $key = $this->app->users()->resolveApiKey($this->ws->userId, true, $provider);
+            $res = $this->app->llm($provider)->messages($key['key'], [
                 'model' => $model, 'max_tokens' => 800,
                 'system' => [['type' => 'text', 'text' => self::SUMMARY_PROMPT]],
                 'messages' => [['role' => 'user', 'content' => [['type' => 'text', 'text' => $text]]]],
@@ -361,7 +365,9 @@ TXT;
             [$projectId, $this->ws->userId, $convId, $key['source'] ?? 'own', $model, (int) $u['input_tokens'], (int) $u['output_tokens'],
              Pricing::cost($this->db, $model, $u)]
         );
-        $this->app->limits()->afterSpend($this->ws->userId, (string) ($key['source'] ?? 'own'));
+        if (($key['source'] ?? '') !== 'local') {
+            $this->app->limits()->afterSpend($this->ws->userId, (string) ($key['source'] ?? 'own'));
+        }
         return $summary;
     }
 
