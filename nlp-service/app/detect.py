@@ -1,5 +1,5 @@
 """
-IDDMask NLP Service v1.6.0
+IDDMask NLP Service v1.9.0
 Deteção de dados sensíveis em texto português.
 
 Fontes de deteção (por ordem de prioridade):
@@ -27,6 +27,7 @@ from .validators import (
 ALL_TYPES = [
     "PESSOA", "ORGANIZACAO", "LOCAL", "MORADA", "CODIGO_POSTAL", "NIF", "NISS", "CC",
     "IBAN", "CARTAO_PAGAMENTO", "TELEFONE", "EMAIL", "MATRICULA", "IP", "TERMO",
+    "EMPRESA", "IDENTIFICADOR",
 ]
 
 NER_TYPES = {"PESSOA", "ORGANIZACAO", "LOCAL"}
@@ -119,6 +120,40 @@ RE_ADDRESS = re.compile(
     r"(?:\s*,?\s*\d{1,2}\s*\.?\s*º\s*(?:(?i:esq|dto|dt|frt|frente|direito|esquerdo)\.?)?)?)?"
 )
 
+# Moradas em minúsculas ("rua fernando pessoa, 28"): só com vírgula ou "n.º" antes do número de porta,
+# para não apanhar texto corrido ("na rua de baixo havia 3 casas")
+RE_ADDRESS_LC = re.compile(
+    r"(?<![\w])(?i:rua|avenida|av\.|travessa|largo|praça|praca|estrada|calçada|calcada|alameda|urbanização|urbanizacao|praceta|bairro)"
+    r"(?:[ \t]+[\w'’.\-]+){1,7}?(?:[ \t]*,[ \t]*(?:n\.?\s?º|nº|n\.)?|[ \t]+(?:n\.?\s?º|nº|n\.))[ \t]*\d{1,5}[A-Za-z]?(?![\d\-])"
+)
+# Moradas estrangeiras comuns em faturas: "Industriestr. 25", "Hauptstraße 3a", "12 Baker Street"
+RE_ADDRESS_FOREIGN = re.compile(
+    rf"(?<![\w])[{UP}][\w\-]*(?:straße|strasse|str\.|gasse|weg|platz|allee|ring|damm)[ \t]+\d{{1,4}}[a-z]?(?![\d\w])"
+    rf"|(?<![\w])\d{{1,5}}[ \t]+[{UP}][\w\-]*(?:[ \t]+[{UP}][\w\-]*){{0,3}}[ \t]+(?:Street|St\.|Road|Rd\.|Avenue|Ave\.|Lane|Ln\.|Drive|Boulevard|Blvd\.)(?![\w])"
+)
+# Empresas com forma jurídica ("Hetzner Online GmbH", "Alfa Soluções, Lda.", "Banco X, S.A.")
+_LEGAL_FORM = (
+    r"(?:,?[ \t]+(?:Unipessoal,?[ \t]+)?(?:Lda|Limitada|S\.A|SGPS,?[ \t]*S\.A|Unipessoal)\.?"
+    r"|[ \t]+(?:GmbH(?:[ \t]*&[ \t]*Co\.?[ \t]*KG)?|AG|KG|Ltd\.?|Limited|LLC|Inc\.?|Corp\.?|PLC|S\.L\.U?|SLU|S\.A\.R\.L|SARL|SAS|B\.V\.?|BV|N\.V\.?|S\.p\.A\.?|S\.r\.l\.?|Oy|AB|ApS))"
+    r"(?![\w])"
+)
+RE_COMPANY = re.compile(
+    rf"(?<![\w])[{UP}0-9][\w&'’\-]*(?:[ \t]+(?:(?:d[aeo]s?|e|&|und|and|of)[ \t]+)?[{UP}0-9&][\w&'’.\-]*){{0,5}}" + _LEGAL_FORM
+)
+# N.º de cliente, conta, contrato, apólice, utente: o valor a seguir à etiqueta
+RE_IDENT = re.compile(
+    r"(?i:(?:customer|client|cliente)[ \t]*(?:id|no\.?|n\.?\s?º|nº|number|número|numero|code|código)"
+    r"|(?:id|n\.?\s?º|nº|número|numero|código)[ \t]+(?:de|do)[ \t]+(?:cliente|conta|contrato|utente|apólice|apolice|sócio|socio)"
+    r"|(?:account|contract|policy|member)[ \t]*(?:id|no\.?|number)"
+    r"|(?:conta|contrato|apólice|apolice|utente)[ \t]+(?:n\.?\s?º|nº|n\.))"
+    r"[ \t]*[:#.]?[ \t]*([A-Z0-9][A-Z0-9\-/.]{3,24}[A-Z0-9])(?![\w])"
+)
+# Nomes depois de um tratamento, mesmo em minúsculas ("Ms. maria cardoso", "Exma. Sra. ana silva")
+RE_HONORIFIC_NAME = re.compile(
+    r"(?<![\w])(?:Mr|Mrs|Ms|Miss|Dr|Dra|Sr|Sra|Exmo|Exma|Herr|Frau)\.?[ \t]+"
+    r"((?:[A-Za-zÀ-ÖØ-öø-ÿ'’\-]{2,})(?:[ \t]+(?:(?:d[aeo]s?|e|de|van|von|der|del)[ \t]+)?[A-Za-zÀ-ÖØ-öø-ÿ'’\-]{2,}){1,4})"
+)
+
 RE_NIF_CTX = re.compile(r"(?i)(nif|nipc|contribuinte|n\.?\s?i\.?\s?f|tax\s?id|vat)")
 RE_PHONE_CTX = re.compile(r"(?i)(tel|telef|telem|tlm|tlf|móvel|movel|fax|contacto|phone|ligar|whatsapp)")
 
@@ -172,6 +207,10 @@ def normalize(etype: str, value: str) -> str:
         return v.lower()
     if etype == "MATRICULA":
         return v.upper()
+    if etype == "IDENTIFICADOR":
+        return re.sub(r"\s", "", v).upper()
+    if etype == "EMPRESA":
+        return re.sub(r"[\s,.]+", " ", v).strip().casefold()
     if etype == "IP":
         try:
             return str(ipaddress.ip_address(v))
@@ -293,6 +332,33 @@ def _patterns(ti: int, text: str, types: set[str]) -> list[Entity]:
                 e -= 1
             if e - s >= 6:
                 add(s, e, "MORADA", 0.7, 2)
+        for rx in (RE_ADDRESS_LC, RE_ADDRESS_FOREIGN):
+            for m in rx.finditer(text):
+                add(m.start(), m.end(), "MORADA", 0.7, 2)
+
+    if "EMPRESA" in types:
+        for m in RE_COMPANY.finditer(text):
+            st, val = m.start(), m.group()
+            # artigo ou preposição no início da frase ("A Alfa Soluções, Lda.") não faz parte do nome
+            lead = re.match(r"(?:(?:A|O|As|Os|À|Ao|Aos|Às|Da|Do|Das|Dos|De|Na|No|Nas|Nos|Pela|Pelo|E|The)[ \t]+)+", val)
+            if lead and len(val) - lead.end() >= 3:
+                st += lead.end()
+                val = val[lead.end():]
+            if val.split()[0].casefold() in _NER_STOP:
+                continue
+            add(st, m.end(), "EMPRESA", 0.85, 2)
+
+    if "IDENTIFICADOR" in types:
+        for m in RE_IDENT.finditer(text):
+            if re.search(r"\d", m.group(1)):
+                add(m.start(1), m.end(1), "IDENTIFICADOR", 0.85, 3)
+
+    if "PESSOA" in types:
+        for m in RE_HONORIFIC_NAME.finditer(text):
+            words = m.group(1).split()
+            if any(w.casefold() in _CAPS_STOP for w in words):
+                continue
+            add(m.start(1), m.end(1), "PESSOA", 0.8, 2)
 
     return out
 

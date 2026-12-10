@@ -217,3 +217,16 @@ def test_document_titles_not_people():
     res = detect(["Relatório Girassol. Responsável: Marta Sousa Pinto."], types=["PESSOA"])[0]
     assert ("PESSOA", "Marta Sousa Pinto") in _types(res)
     assert not any("Girassol" in e["text"] for e in res)
+
+
+def test_invoice_companies_ids_lowercase():
+    t = ["Hetzner Online GmbH\nIndustriestr. 25\nMs. maria cardoso\nrua fernando pessoa, 28\n"
+         "Customer ID: K1176832423\nVAT-ID: PT165571276\n"
+         "A Alfa Soluções, Lda. e o Banco Exemplo, S.A. assinaram o contrato n.º CT-2026/0042.\n"
+         "Na rua de baixo havia 3 casas."]
+    got = _types(detect(t)[0])
+    for exp in [("EMPRESA", "Hetzner Online GmbH"), ("MORADA", "Industriestr. 25"), ("PESSOA", "maria cardoso"),
+                ("MORADA", "rua fernando pessoa, 28"), ("IDENTIFICADOR", "K1176832423"), ("NIF", "PT165571276"),
+                ("EMPRESA", "Alfa Soluções, Lda."), ("EMPRESA", "Banco Exemplo, S.A."), ("IDENTIFICADOR", "CT-2026/0042")]:
+        assert exp in got, exp
+    assert not any("havia" in v for _, v in got)    # texto corrido não é morada

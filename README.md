@@ -1,4 +1,4 @@
-# IDDMask v1.8.0 — plataforma intermediária e confidencial entre utilizadores e IA
+# IDDMask v1.9.0 — plataforma intermediária e confidencial entre utilizadores e IA
 
 Deteta e mascara dados confidenciais antes de qualquer envio à IA. Organiza documentos por projetos e pastas, pesquisa localmente com vetores e reidentifica as respostas só para o dono. É multi-utilizador, com isolamento total entre contas, e cada utilizador pode usar a sua própria chave da API Anthropic.
 
@@ -34,6 +34,20 @@ interface-ai/
     ├── backup/                    teste das cópias de segurança
     └── rotate/                    teste da rotação da chave-mestra
 ```
+
+## Alterações na v1.9.0
+
+Melhor deteção em faturas e documentos comerciais.
+
+- **Empresas** (tipo novo `EMPRESA`, ativo por omissão): nomes com forma jurídica, por exemplo «Hetzner Online GmbH», «Alfa Soluções, Lda.» ou «Banco Exemplo, S.A.».
+  - Reconhece Lda., S.A., Unipessoal, SGPS, GmbH, AG, Ltd., LLC, Inc., S.L., SARL, B.V., S.p.A., entre outras.
+  - É independente de `ORGANIZACAO`, que continua desligado por omissão porque apanha também entidades públicas.
+- **Números de cliente, conta, contrato, apólice e utente** (tipo novo `IDENTIFICADOR`, ativo por omissão): o valor a seguir à etiqueta, em português ou inglês, por exemplo «Customer ID: K1176832423» ou «Contrato n.º CT-2026/0042».
+- **Nomes em minúsculas** a seguir a um tratamento: «Ms. maria cardoso», «Sra. ana silva».
+- **Moradas em minúsculas** com vírgula ou «n.º» antes do número («rua fernando pessoa, 28») e moradas estrangeiras comuns em faturas («Industriestr. 25», «12 Baker Street»). Texto corrido como «na rua de baixo havia 3 casas» não conta.
+- Projetos com uma lista de tipos gravada passam a incluir os dois tipos novos (migração `sql/migrations/1.9.0.sql`). Podem ser desligados em **Definições do projeto**.
+- Na atualização, o `/etc/iddmask/nlp.env` recebe os tipos novos, se ainda tiver a lista predefinida antiga.
+- Para aplicar isto a documentos já carregados, use **Definições do projeto › Reprocessar documentos**.
 
 ## Alterações na v1.8.0
 
@@ -508,7 +522,7 @@ O PHP grava cada vetor com `VEC_FromText(json_encode($vetor))`. O serviço recus
 
 ## Testes
 
-Serviço NLP (16 testes; o dos formatos antigos precisa do LibreOffice):
+Serviço NLP (17 testes; o dos formatos antigos precisa do LibreOffice):
 
 ```bash
 cd /opt/iddmask/nlp-service

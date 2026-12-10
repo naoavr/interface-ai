@@ -19,6 +19,7 @@ final class Text
     public const TYPES = [
         'PESSOA', 'ORGANIZACAO', 'LOCAL', 'MORADA', 'CODIGO_POSTAL', 'NIF', 'NISS', 'CC',
         'IBAN', 'CARTAO_PAGAMENTO', 'TELEFONE', 'EMAIL', 'MATRICULA', 'IP', 'TERMO',
+        'EMPRESA', 'IDENTIFICADOR',
     ];
 
     public static function normalizeTerm(string $s): string

@@ -1,5 +1,5 @@
 """
-IDDMask NLP Service v1.6.0
+IDDMask NLP Service v1.9.0
 Configuração lida de variáveis de ambiente.
 """
 import os
@@ -12,7 +12,7 @@ def _int(name: str, default: int) -> int:
         return default
 
 
-VERSION = "1.6.0"
+VERSION = "1.9.0"
 
 SERVICE_TOKEN = os.environ.get("SERVICE_TOKEN", "").strip()
 
@@ -43,6 +43,6 @@ CHUNK_OVERLAP_WORDS = _int("CHUNK_OVERLAP_WORDS", 50)
 DEFAULT_TYPES = [
     t.strip() for t in os.environ.get(
         "DEFAULT_TYPES",
-        "PESSOA,MORADA,CODIGO_POSTAL,NIF,NISS,CC,IBAN,CARTAO_PAGAMENTO,TELEFONE,EMAIL,MATRICULA,IP",
+        "PESSOA,MORADA,CODIGO_POSTAL,NIF,NISS,CC,IBAN,CARTAO_PAGAMENTO,TELEFONE,EMAIL,MATRICULA,IP,EMPRESA,IDENTIFICADOR",
     ).split(",") if t.strip()
 ]

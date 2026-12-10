@@ -23,7 +23,7 @@
 # =====================================================================
 set -euo pipefail
 
-IDD_VERSION="1.8.0"
+IDD_VERSION="1.9.0"
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 APP_USER="iddmask"
@@ -189,6 +189,12 @@ if [ ! -f "$NLP_ENV" ]; then
   c_ok "Configuração criada em ${NLP_ENV} (token gerado)"
 else
   c_ok "Configuração existente mantida (${NLP_ENV})"
+  # v1.9.0: tipos novos EMPRESA e IDENTIFICADOR, só se a lista ainda for a predefinição antiga
+  OLD_TYPES="PESSOA,MORADA,CODIGO_POSTAL,NIF,NISS,CC,IBAN,CARTAO_PAGAMENTO,TELEFONE,EMAIL,MATRICULA,IP"
+  if grep -qx "DEFAULT_TYPES=${OLD_TYPES}" "$NLP_ENV"; then
+    sed -i "s/^DEFAULT_TYPES=${OLD_TYPES}\$/DEFAULT_TYPES=${OLD_TYPES},EMPRESA,IDENTIFICADOR/" "$NLP_ENV"
+    c_ok "Tipos novos ativos por omissão: EMPRESA e IDENTIFICADOR"
+  fi
 fi
 if [ -n "$BIND" ]; then
   sed -i "s/^BIND_HOST=.*/BIND_HOST=${BIND}/" "$NLP_ENV"

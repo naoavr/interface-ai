@@ -73,6 +73,7 @@ final class View
         'CODIGO_POSTAL' => 'Código postal', 'NIF' => 'NIF', 'NISS' => 'NISS', 'CC' => 'Cartão de Cidadão',
         'IBAN' => 'IBAN', 'CARTAO_PAGAMENTO' => 'Cartão de pagamento', 'TELEFONE' => 'Telefone',
         'EMAIL' => 'Email', 'MATRICULA' => 'Matrícula', 'IP' => 'Endereço IP', 'TERMO' => 'Termo',
+        'EMPRESA' => 'Empresa', 'IDENTIFICADOR' => 'N.º de cliente/conta',
     ];
 
     public const SOURCES = ['ner' => 'NER', 'pattern' => 'padrão', 'always' => 'regra', 'propagated' => 'repetição'];
