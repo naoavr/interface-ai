@@ -295,6 +295,7 @@ final class Pages
         Http::render($this->app, 'project_settings', [
             'title' => 'Definições · ' . $project['name'], 'project' => $project, 'projects' => $ws->projects(),
             'types' => $project['mask_types'] ? json_decode((string) $project['mask_types'], true) : null,
+            'llm' => $this->app->nlp()->health()['llm'] ?? ['model' => null, 'present' => false],
         ]);
     }
 
@@ -310,6 +311,7 @@ final class Pages
                 'default_model' => Http::str('default_model') ?: 'claude-sonnet-5-5',
                 'batch_model' => Http::str('batch_model') ?: 'claude-haiku-5-5',
                 'review_required' => isset($_POST['review_required']),
+                'llm_check' => isset($_POST['llm_check']),
                 'cache_ttl' => Http::str('cache_ttl'),
                 'full_doc_words' => Http::int('full_doc_words', 30000),
                 'mask_types' => $types ?: null,

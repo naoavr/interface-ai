@@ -1,4 +1,4 @@
-# IDDMask v1.9.1 — plataforma intermediária e confidencial entre utilizadores e IA
+# IDDMask v2.0.0 — plataforma intermediária e confidencial entre utilizadores e IA
 
 Deteta e mascara dados confidenciais antes de qualquer envio à IA. Organiza documentos por projetos e pastas, pesquisa localmente com vetores e reidentifica as respostas só para o dono. É multi-utilizador, com isolamento total entre contas, e cada utilizador pode usar a sua própria chave da API Anthropic.
 
@@ -34,6 +34,23 @@ interface-ai/
     ├── backup/                    teste das cópias de segurança
     └── rotate/                    teste da rotação da chave-mestra
 ```
+
+## Alterações na v2.0.0
+
+Deteção mais completa.
+
+- **Verificação adicional com um modelo de linguagem local** (opcional, por projeto, em **Definições**).
+  - Um modelo no próprio servidor, no Ollama, relê cada página e aponta o que as regras e o NER falharam: nomes em minúsculas sem tratamento, empresas sem forma jurídica, referências indiretas.
+  - Nada sai do servidor.
+  - Só entra o que existe mesmo no texto: um valor «inventado» pelo modelo é ignorado.
+  - Na revisão, estas deteções aparecem como «modelo local», com confiança baixa, para confirmar.
+  - Instala-se com `install.sh --llm-model qwen2.5:7b` (cerca de 5 GB). Torna o processamento bastante mais lento em CPU; recomenda-se 16 GB de RAM.
+- **Tipos novos, ativos por omissão:**
+  - **Data de nascimento**, só com a etiqueta («nascido em», «data de nascimento», «DOB»). Uma data sozinha não é mascarada.
+  - **N.º de processo** judicial no formato CITIUS, por exemplo `1234/20.5T8LSB`.
+- **N.º de cliente/conta** passa a incluir passaporte, carta de condução e cartão de utente.
+- Correção: as **Definições do projeto** gravavam a lista antiga de tipos e desligavam sem aviso os tipos novos da v1.9. A migração repõe-nos.
+- Esquema 2.0.0 (migração `sql/migrations/2.0.0.sql`).
 
 ## Alterações na v1.9.1
 
@@ -529,7 +546,7 @@ O PHP grava cada vetor com `VEC_FromText(json_encode($vetor))`. O serviço recus
 
 ## Testes
 
-Serviço NLP (17 testes; o dos formatos antigos precisa do LibreOffice):
+Serviço NLP (19 testes; o dos formatos antigos precisa do LibreOffice):
 
 ```bash
 cd /opt/iddmask/nlp-service

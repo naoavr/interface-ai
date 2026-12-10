@@ -38,10 +38,18 @@ class Base(BaseHTTPRequestHandler):
 
 class Ollama(Base):
     def do_GET(self):
-        self._j(200, {"models": [{"name": "bge-m3:latest"}]})
+        self._j(200, {"models": [{"name": "bge-m3:latest"}, {"name": "qwen2.5:7b"}]})
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path == "/api/chat":
+            # modelo local falso: devolve o nome a seguir a "engenheiro" e "Padaria Central"
+            text = body["messages"][-1]["content"]
+            ents = [{"type": "PESSOA", "text": m.group(1)} for m in re.finditer(r"engenheiro (\w+ \w+)", text)]
+            if "Padaria Central" in text:
+                ents.append({"type": "EMPRESA", "text": "Padaria Central"})
+            ents.append({"type": "PESSOA", "text": "inventado que não existe"})
+            return self._j(200, {"message": {"role": "assistant", "content": json.dumps({"entities": ents})}})
         self._j(200, {"embeddings": [vec(t) for t in body["input"]]})
 
 

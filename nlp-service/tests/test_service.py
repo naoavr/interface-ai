@@ -230,3 +230,19 @@ def test_invoice_companies_ids_lowercase():
                 ("EMPRESA", "Alfa Soluções, Lda."), ("EMPRESA", "Banco Exemplo, S.A."), ("IDENTIFICADOR", "CT-2026/0042")]:
         assert exp in got, exp
     assert not any("havia" in v for _, v in got)    # texto corrido não é morada
+
+
+def test_birth_date_and_case_number():
+    t = ["Nascido em 12/03/1980. Data de nascimento: 5 de maio de 1975. Processo n.º 1234/20.5T8LSB. "
+         "Reunião marcada para 12/03/2026. Passaporte n.º CA123456."]
+    got = _types(detect(t)[0])
+    assert ("DATA_NASCIMENTO", "12/03/1980") in got and ("DATA_NASCIMENTO", "5 de maio de 1975") in got
+    assert ("PROCESSO", "1234/20.5T8LSB") in got and ("IDENTIFICADOR", "CA123456") in got
+    assert not any(v == "12/03/2026" for _, v in got)   # uma data sem etiqueta não é dado pessoal
+
+
+def test_llm_check_uses_only_values_found_in_text(monkeypatch):
+    from app import llmcheck
+    monkeypatch.setattr(llmcheck, "entities", lambda text, types: [("PESSOA", "joaquim tavares"), ("PESSOA", "nome inventado")])
+    res = detect(["Presente o engenheiro joaquim tavares."], types=["PESSOA"], llm=True)[0]
+    assert [(e["text"], e["source"]) for e in res] == [("joaquim tavares", "llm")]

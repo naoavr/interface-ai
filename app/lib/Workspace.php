@@ -95,7 +95,7 @@ final class Workspace
         $this->project($projectId);
         $allowed = [
             'name' => 's', 'description' => 's', 'instructions' => 's', 'default_model' => 's', 'batch_model' => 's',
-            'review_required' => 'b', 'cache_ttl' => 'ttl', 'full_doc_words' => 'i',
+            'review_required' => 'b', 'llm_check' => 'b', 'cache_ttl' => 'ttl', 'full_doc_words' => 'i',
             'chunk_words' => 'i', 'chunk_overlap' => 'i', 'min_score' => 'f', 'mask_types' => 'types',
         ];
         $sets = [];

@@ -15,6 +15,7 @@
 #   sudo ./install.sh --trust-proxy 10.0.0.9        IP do cloudflared, se correr noutra máquina
 #                                                   (o nginx passa a escutar em todos os IPs e só aceita esse IP)
 #   sudo ./install.sh --web-allow 10.0.1.0/24       acesso direto extra (IP ou rede), além do túnel
+#   sudo ./install.sh --llm-model qwen2.5:7b        modelo local para a verificação adicional (≈5 GB; mais lento)
 #   sudo ./install.sh --cloudflare-token <token>    instala o cloudflared com o token do túnel
 #   sudo ./install.sh --strict          termina com erro se algum teste final falhar (usado nas atualizações)
 #
@@ -23,7 +24,7 @@
 # =====================================================================
 set -euo pipefail
 
-IDD_VERSION="1.9.1"
+IDD_VERSION="2.0.0"
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 APP_USER="iddmask"
@@ -52,6 +53,7 @@ RUN_TESTS=1
 WEB_LISTEN="127.0.0.1:8080"
 TRUST_PROXY=()
 WEB_ALLOW=()
+LLM_MODEL_ARG=""
 CF_TOKEN=""
 STRICT=0
 SAVE_ARGS=""
@@ -78,6 +80,8 @@ while [ $# -gt 0 ]; do
     --trust-proxy=*) TRUST_PROXY+=("${1#--trust-proxy=}"); SAVE_ARGS="${SAVE_ARGS} --trust-proxy=${1#--trust-proxy=}" ;;
     --web-allow) shift; [ -n "${1:-}" ] || die "--web-allow precisa de um IP ou rede"; WEB_ALLOW+=("$1"); SAVE_ARGS="${SAVE_ARGS} --web-allow=$1" ;;
     --web-allow=*) WEB_ALLOW+=("${1#--web-allow=}"); SAVE_ARGS="${SAVE_ARGS} --web-allow=${1#--web-allow=}" ;;
+    --llm-model) shift; LLM_MODEL_ARG="${1:-}"; [ -n "$LLM_MODEL_ARG" ] || die "--llm-model precisa do nome do modelo"; SAVE_ARGS="${SAVE_ARGS} --llm-model=${LLM_MODEL_ARG}" ;;
+    --llm-model=*) LLM_MODEL_ARG="${1#--llm-model=}"; SAVE_ARGS="${SAVE_ARGS} --llm-model=${LLM_MODEL_ARG}" ;;
     --cloudflare-token) shift; CF_TOKEN="${1:-}"; [ -n "$CF_TOKEN" ] || die "--cloudflare-token precisa do token" ;;
     --cloudflare-token=*) CF_TOKEN="${1#--cloudflare-token=}" ;;
     -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
@@ -189,12 +193,14 @@ if [ ! -f "$NLP_ENV" ]; then
   c_ok "Configuração criada em ${NLP_ENV} (token gerado)"
 else
   c_ok "Configuração existente mantida (${NLP_ENV})"
-  # v1.9.0: tipos novos EMPRESA e IDENTIFICADOR, só se a lista ainda for a predefinição antiga
+  # tipos novos (v1.9.0 e v2.0.0), só se a lista ainda for uma das predefinições antigas
   OLD_TYPES="PESSOA,MORADA,CODIGO_POSTAL,NIF,NISS,CC,IBAN,CARTAO_PAGAMENTO,TELEFONE,EMAIL,MATRICULA,IP"
-  if grep -qx "DEFAULT_TYPES=${OLD_TYPES}" "$NLP_ENV"; then
-    sed -i "s/^DEFAULT_TYPES=${OLD_TYPES}\$/DEFAULT_TYPES=${OLD_TYPES},EMPRESA,IDENTIFICADOR/" "$NLP_ENV"
-    c_ok "Tipos novos ativos por omissão: EMPRESA e IDENTIFICADOR"
+  NEW_TYPES="${OLD_TYPES},EMPRESA,IDENTIFICADOR,DATA_NASCIMENTO,PROCESSO"
+  if grep -qx "DEFAULT_TYPES=${OLD_TYPES}" "$NLP_ENV" || grep -qx "DEFAULT_TYPES=${OLD_TYPES},EMPRESA,IDENTIFICADOR" "$NLP_ENV"; then
+    sed -i "s/^DEFAULT_TYPES=.*/DEFAULT_TYPES=${NEW_TYPES}/" "$NLP_ENV"
+    c_ok "Tipos ativos por omissão atualizados (empresa, n.º de cliente, data de nascimento, n.º de processo)"
   fi
+  grep -q '^LLM_MODEL=' "$NLP_ENV" || printf '\n# Verificação adicional com modelo local (vazio = desligada)\nLLM_MODEL=\nLLM_TIMEOUT=300\n' >> "$NLP_ENV"
 fi
 if [ -n "$BIND" ]; then
   sed -i "s/^BIND_HOST=.*/BIND_HOST=${BIND}/" "$NLP_ENV"
@@ -233,6 +239,16 @@ if ! curl -fs "${OLLAMA_URL}/api/tags" | grep -q "\"${EMBED_MODEL}[\":]"; then
   OLLAMA_HOST="${OLLAMA_URL#http://}" ollama pull "$EMBED_MODEL" >/dev/null
 fi
 c_ok "Ollama + ${EMBED_MODEL}"
+
+# modelo local para a verificação adicional (opcional)
+if [ -n "$LLM_MODEL_ARG" ]; then
+  if ! curl -fs "${OLLAMA_URL}/api/tags" | grep -q "\"${LLM_MODEL_ARG}[\":]"; then
+    c_info "A descarregar o modelo local ${LLM_MODEL_ARG} (pode demorar vários minutos)..."
+    OLLAMA_HOST="${OLLAMA_URL#http://}" ollama pull "$LLM_MODEL_ARG" >/dev/null || die "Não foi possível descarregar ${LLM_MODEL_ARG}."
+  fi
+  sed -i "s/^LLM_MODEL=.*/LLM_MODEL=${LLM_MODEL_ARG}/" "$NLP_ENV"
+  c_ok "Modelo local ${LLM_MODEL_ARG} (verificação adicional, a ativar por projeto)"
+fi
 
 # ---------------------------------------------------------------------
 # 6. MariaDB 11.8

@@ -1,5 +1,5 @@
 """
-IDDMask NLP Service v1.9.0
+IDDMask NLP Service v2.0.0
 Configuração lida de variáveis de ambiente.
 """
 import os
@@ -12,7 +12,7 @@ def _int(name: str, default: int) -> int:
         return default
 
 
-VERSION = "1.9.0"
+VERSION = "2.0.0"
 
 SERVICE_TOKEN = os.environ.get("SERVICE_TOKEN", "").strip()
 
@@ -32,6 +32,10 @@ MAX_DETECT_CHARS = _int("MAX_DETECT_CHARS", 2_000_000)
 
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
 EMBED_MODEL = os.environ.get("EMBED_MODEL", "bge-m3")
+# Verificação adicional com modelo local (vazio = desligada). Ex.: qwen2.5:7b
+LLM_MODEL = os.environ.get("LLM_MODEL", "").strip()
+LLM_TIMEOUT = _int("LLM_TIMEOUT", 300)
+LLM_CHUNK_CHARS = _int("LLM_CHUNK_CHARS", 3500)
 EMBED_DIMS = _int("EMBED_DIMS", 1024)
 EMBED_BATCH = _int("EMBED_BATCH", 16)
 EMBED_TIMEOUT = _int("EMBED_TIMEOUT", 300)
@@ -43,6 +47,6 @@ CHUNK_OVERLAP_WORDS = _int("CHUNK_OVERLAP_WORDS", 50)
 DEFAULT_TYPES = [
     t.strip() for t in os.environ.get(
         "DEFAULT_TYPES",
-        "PESSOA,MORADA,CODIGO_POSTAL,NIF,NISS,CC,IBAN,CARTAO_PAGAMENTO,TELEFONE,EMAIL,MATRICULA,IP,EMPRESA,IDENTIFICADOR",
+        "PESSOA,MORADA,CODIGO_POSTAL,NIF,NISS,CC,IBAN,CARTAO_PAGAMENTO,TELEFONE,EMAIL,MATRICULA,IP,EMPRESA,IDENTIFICADOR,DATA_NASCIMENTO,PROCESSO",
     ).split(",") if t.strip()
 ]

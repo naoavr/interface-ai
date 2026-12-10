@@ -1,10 +1,11 @@
 <?php
-/** IDDMask v1.6.0 — definições do projeto */
+/** IDDMask v2.0.0 — definições do projeto */
 defined('IDDMASK') || exit;
 use IDDMask\Web\View as V;
 use IDDMask\Text;
 $pid = (int) $project['id'];
-$defaultTypes = ['PESSOA', 'MORADA', 'CODIGO_POSTAL', 'NIF', 'NISS', 'CC', 'IBAN', 'CARTAO_PAGAMENTO', 'TELEFONE', 'EMAIL', 'MATRICULA', 'IP'];
+// predefinição = todos os tipos menos os que retiram contexto (igual ao DEFAULT_TYPES do serviço NLP)
+$defaultTypes = array_values(array_diff(Text::TYPES, ['ORGANIZACAO', 'LOCAL', 'TERMO']));
 $active = $types ?: $defaultTypes;
 ?>
 <main class="main">
@@ -29,6 +30,12 @@ $active = $types ?: $defaultTypes;
           <span class="hint">Não são mascaradas: não escreva aqui dados pessoais.</span>
         </div>
         <label class="check"><input type="checkbox" name="review_required" value="1" <?= (int) $project['review_required'] ? 'checked' : '' ?>> Rever as entidades de cada documento antes de indexar</label>
+        <?php $llmOk = !empty($llm['model']) && !empty($llm['present']); ?>
+        <label class="check"><input type="checkbox" name="llm_check" value="1" <?= (int) ($project['llm_check'] ?? 0) ? 'checked' : '' ?> <?= $llmOk || (int) ($project['llm_check'] ?? 0) ? '' : 'disabled' ?>>
+          Verificação adicional com o modelo local<?= $llmOk ? ' (' . V::e($llm['model']) . ')' : '' ?></label>
+        <p class="hint small muted"><?= $llmOk
+            ? 'Um modelo de linguagem no próprio servidor relê cada página e aponta nomes, empresas e referências que as regras falharam (aparecem na revisão como «modelo local»). Nada sai do servidor. Torna o processamento bastante mais lento.'
+            : 'Indisponível: o servidor não tem um modelo local instalado. O administrador pode instalá-lo com install.sh --llm-model qwen2.5:7b.' ?></p>
       </div>
     </section>
 

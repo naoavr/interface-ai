@@ -109,11 +109,12 @@ final class Indexer
         $this->status($documentId, 'detecting');
         $masker = $this->ws->masker($projectId);
         $rules = $this->ws->rulesFor($projectId);
+        $llm = (bool) (int) ($this->ws->project($projectId)['llm_check'] ?? 0);
         $entities = [];
         $n = 0;
         foreach ($this->batches($pages) as $batch) {
             $res = $this->app->nlp()->detect(
-                array_column($batch, 'text'), $masker->activeTypes(), $rules['always'], $rules['never'], $masker->minScore()
+                array_column($batch, 'text'), $masker->activeTypes(), $rules['always'], $rules['never'], $masker->minScore(), $llm
             );
             foreach ($batch as $i => $p) {
                 foreach ($res[$i] ?? [] as $e) {

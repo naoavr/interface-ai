@@ -1,5 +1,5 @@
 """
-IDDMask NLP Service v1.9.0
+IDDMask NLP Service v2.0.0
 Deteção de dados sensíveis em texto português.
 
 Fontes de deteção (por ordem de prioridade):
@@ -27,7 +27,7 @@ from .validators import (
 ALL_TYPES = [
     "PESSOA", "ORGANIZACAO", "LOCAL", "MORADA", "CODIGO_POSTAL", "NIF", "NISS", "CC",
     "IBAN", "CARTAO_PAGAMENTO", "TELEFONE", "EMAIL", "MATRICULA", "IP", "TERMO",
-    "EMPRESA", "IDENTIFICADOR",
+    "EMPRESA", "IDENTIFICADOR", "DATA_NASCIMENTO", "PROCESSO",
 ]
 
 NER_TYPES = {"PESSOA", "ORGANIZACAO", "LOCAL"}
@@ -145,7 +145,8 @@ RE_IDENT = re.compile(
     r"(?i:(?:customer|client|cliente)[ \t]*(?:id|no\.?|n\.?\s?º|nº|number|número|numero|code|código)"
     r"|(?:id|n\.?\s?º|nº|número|numero|código)[ \t]+(?:de|do)[ \t]+(?:cliente|conta|contrato|utente|apólice|apolice|sócio|socio)"
     r"|(?:account|contract|policy|member)[ \t]*(?:id|no\.?|number)"
-    r"|(?:conta|contrato|apólice|apolice|utente)[ \t]+(?:n\.?\s?º|nº|n\.))"
+    r"|(?:conta|contrato|apólice|apolice|utente|passaporte|carta[ \t]+de[ \t]+condução|cartão[ \t]+de[ \t]+utente)[ \t]+(?:n\.?\s?º|nº|n\.)"
+    r"|(?:passport|driving[ \t]+licen[cs]e)[ \t]*(?:no\.?|number))"
     r"[ \t]*[:#.]?[ \t]*([A-Z0-9][A-Z0-9\-/.]{3,24}[A-Z0-9])(?![\w])"
 )
 # Nomes depois de um tratamento, mesmo em minúsculas ("Ms. maria cardoso", "Exma. Sra. ana silva")
@@ -153,6 +154,16 @@ RE_HONORIFIC_NAME = re.compile(
     r"(?<![\w])(?:Mr|Mrs|Ms|Miss|Dr|Dra|Sr|Sra|Exmo|Exma|Herr|Frau)\.?[ \t]+"
     r"((?:[A-Za-zÀ-ÖØ-öø-ÿ'’\-]{2,})(?:[ \t]+(?:(?:d[aeo]s?|e|de|van|von|der|del)[ \t]+)?[A-Za-zÀ-ÖØ-öø-ÿ'’\-]{2,}){1,4})"
 )
+
+# Data de nascimento: só com a etiqueta (uma data sozinha não é dado pessoal)
+_MONTHS = r"(?:janeiro|fevereiro|março|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)"
+RE_BIRTH = re.compile(
+    r"(?i:data\s+de\s+nascimento|nascid[oa]s?(?:\s+(?:a|em|no\s+dia))?|date\s+of\s+birth|d\.o\.b\.?|dob|born(?:\s+on)?)"
+    r"\s*[:\-]?\s*"
+    rf"(\d{{1,2}}[/.\-]\d{{1,2}}[/.\-](?:\d{{4}}|\d{{2}})|\d{{4}}-\d{{2}}-\d{{2}}|\d{{1,2}}\s+de\s+(?i:{_MONTHS})\s+de\s+\d{{4}})"
+)
+# N.º de processo judicial (formato CITIUS): 1234/20.5T8LSB, 567/19.0TBAVR, 12/21.3YRPRT
+RE_PROCESSO = re.compile(r"(?<![\w/])\d{1,6}/\d{2}\.\d[A-Z]{1,5}[A-Z0-9\-]{0,8}(?![\w])")
 
 RE_NIF_CTX = re.compile(r"(?i)(nif|nipc|contribuinte|n\.?\s?i\.?\s?f|tax\s?id|vat)")
 RE_PHONE_CTX = re.compile(r"(?i)(tel|telef|telem|tlm|tlf|móvel|movel|fax|contacto|phone|ligar|whatsapp)")
@@ -206,6 +217,8 @@ def normalize(etype: str, value: str) -> str:
     if etype == "EMAIL":
         return v.lower()
     if etype == "MATRICULA":
+        return v.upper()
+    if etype == "PROCESSO":
         return v.upper()
     if etype == "IDENTIFICADOR":
         return re.sub(r"\s", "", v).upper()
@@ -347,6 +360,14 @@ def _patterns(ti: int, text: str, types: set[str]) -> list[Entity]:
             if val.split()[0].casefold() in _NER_STOP:
                 continue
             add(st, m.end(), "EMPRESA", 0.85, 2)
+
+    if "DATA_NASCIMENTO" in types:
+        for m in RE_BIRTH.finditer(text):
+            add(m.start(1), m.end(1), "DATA_NASCIMENTO", 0.9, 3)
+
+    if "PROCESSO" in types:
+        for m in RE_PROCESSO.finditer(text):
+            add(m.start(), m.end(), "PROCESSO", 0.9, 3)
 
     if "IDENTIFICADOR" in types:
         for m in RE_IDENT.finditer(text):
@@ -541,9 +562,23 @@ def _resolve(cands: list[Entity]) -> list[Entity]:
     return result
 
 
+def _llm(texts: list[str], active: set[str]) -> list[Entity]:
+    """Verificação com o modelo local: localiza no texto cada valor que o modelo indicou."""
+    from . import llmcheck
+    out: list[Entity] = []
+    for ti, text in enumerate(texts):
+        for etype, value in llmcheck.entities(text, active):
+            hits = [m.start() for m in re.finditer(re.escape(value), text)]
+            if not hits:   # o modelo pode mudar maiúsculas
+                hits = [m.start() for m in re.finditer(re.escape(value), text, re.IGNORECASE)]
+            for s in hits:
+                out.append(Entity(ti, s, s + len(value), text[s:s + len(value)], etype, 0.6, "llm", 0))
+    return out
+
+
 def detect(texts: list[str], types: list[str] | None = None,
            always: list[dict] | None = None, never: list[str] | None = None,
-           min_score: float = 0.0) -> list[list[dict]]:
+           min_score: float = 0.0, llm: bool = False) -> list[list[dict]]:
     active = {t.upper() for t in (types or config.DEFAULT_TYPES)} & set(ALL_TYPES)
     never_set = {n.strip().casefold() for n in (never or []) if n and n.strip()}
 
@@ -557,6 +592,8 @@ def detect(texts: list[str], types: list[str] | None = None,
     cands += _propagate(texts, ner_found)
     smap = _surname_map(ner_found) if "PESSOA" in active else {}
     cands += _surnames(texts, smap)
+    if llm:
+        cands += _llm(texts, active)
 
     cands = [
         c for c in cands

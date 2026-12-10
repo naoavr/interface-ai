@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =====================================================================
-# IDDMask v1.7.0 — teste de ponta a ponta (multi-utilizador, isolamento,
+# IDDMask v2.0.0 — teste de ponta a ponta (multi-utilizador, isolamento,
 # mascaramento, cache). NÃO correr em produção: usa uma BD de teste.
 #
 # Requisitos: serviço NLP a correr, tests/e2e/fakes.py a correr
@@ -164,6 +164,20 @@ php -r 'require "'"${ROOT}"'/app/lib/bootstrap.php"; $a = IDDMask\App::boot(); $
 expect "chave da plataforma no limite recusa o Bruno" "$($C ask bruno@teste.pt "$PB" "Outra pergunta com limite?" 2>&1)" "chave da plataforma atingiu"
 expect "a Ana (chave própria) não é afetada" "$($C ask ana@teste.pt "$PA" "E com a plataforma no limite?" 2>&1)" "chave own"
 php -r 'require "'"${ROOT}"'/app/lib/bootstrap.php"; $a = IDDMask\App::boot(); $a->db->run("UPDATE settings SET v = ? WHERE k = ?", ["", "platform_monthly_limit_usd"]);'
+
+echo "== v2.0.0: verificação adicional com o modelo local"
+if [ "$(curl -s http://127.0.0.1:8090/health | python3 -c 'import json,sys;print(json.load(sys.stdin).get("llm",{}).get("present"))')" = "True" ]; then
+  PL=$($C project:add ana@teste.pt "Projeto modelo local" --no-review | grep -o '[0-9]\+')
+  php -r 'require "'"${ROOT}"'/app/lib/bootstrap.php"; $a = IDDMask\App::boot(); $a->db->run("UPDATE projects SET llm_check = 1 WHERE id = ?", [(int) $argv[1]]);' "$PL"
+  printf 'Ata. Presente o engenheiro joaquim tavares e a Padaria Central. Processo 1234/20.5T8LSB.\n' > "$TMP/ata2.txt"
+  $C doc:add ana@teste.pt "$PL" "$TMP/ata2.txt" >/dev/null; $C worker --once >/dev/null
+  $C ask ana@teste.pt "$PL" "Quem esteve presente?" >/dev/null
+  expect "nome em minúsculas apanhado pelo modelo local" "$(grep -c -i 'joaquim' "$FAKE_LOG")" "^0$"
+  expect "empresa sem forma jurídica apanhada pelo modelo local" "$(grep -c 'Padaria Central' "$FAKE_LOG")" "^0$"
+  expect "n.º de processo mascarado" "$(grep -c '1234/20.5T8LSB' "$FAKE_LOG")" "^0$"
+else
+  echo "  (serviço NLP sem LLM_MODEL: teste do modelo local ignorado)"
+fi
 
 echo "== apagar conta"
 expect "conta do Bruno apagada" "$($C user:delete bruno@teste.pt --yes)" "apagada"

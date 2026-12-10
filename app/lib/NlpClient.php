@@ -36,13 +36,25 @@ final class NlpClient
      * @param array<int, array{term:string,type:?string}> $always
      * @param string[] $never
      */
-    public function detect(array $texts, ?array $types, array $always, array $never, float $minScore = 0.0): array
+    /** Estado do serviço (sem token). [] se não responder. */
+    public function health(): array
     {
-        $body = ['texts' => array_values($texts), 'always' => $always, 'never' => $never, 'min_score' => $minScore];
+        $ch = curl_init($this->url . '/health');
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 8, CURLOPT_CONNECTTIMEOUT => 3]);
+        $res = curl_exec($ch);
+        curl_close($ch);
+        $data = is_string($res) ? json_decode($res, true) : null;
+        return is_array($data) ? $data : [];
+    }
+
+    /** $llm: verificação adicional com o modelo local (mais lenta; só se o serviço tiver LLM_MODEL). */
+    public function detect(array $texts, ?array $types, array $always, array $never, float $minScore = 0.0, bool $llm = false): array
+    {
+        $body = ['texts' => array_values($texts), 'always' => $always, 'never' => $never, 'min_score' => $minScore, 'llm' => $llm];
         if ($types) {
             $body['types'] = array_values($types);
         }
-        return $this->call('/detect', $body, true, 600)['results'];
+        return $this->call('/detect', $body, true, $llm ? 3600 : 600)['results'];
     }
 
     public function chunk(array $pages, int $words, int $overlap): array

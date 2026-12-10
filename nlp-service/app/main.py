@@ -27,6 +27,7 @@ from .chunker import chunk as do_chunk
 from .detect import ALL_TYPES, detect as do_detect, get_nlp
 from .embed import EmbedError, embed as do_embed, ollama_status
 from .extract import ExtractError, extract as do_extract, soffice_path
+from .llmcheck import available as llm_available
 
 
 @asynccontextmanager
@@ -61,6 +62,7 @@ class DetectIn(BaseModel):
     always: list[AlwaysTerm] = Field(default_factory=list)
     never: list[str] = Field(default_factory=list)
     min_score: float = 0.0
+    llm: bool = False   # verificação adicional com o modelo local (se LLM_MODEL estiver configurado)
 
 
 class PageIn(BaseModel):
@@ -103,6 +105,7 @@ def health():
         "embed_dims": config.EMBED_DIMS,
         "token_configured": bool(config.SERVICE_TOKEN),
         "libreoffice": soffice_path() is not None,
+        "llm": llm_available(),
     }
 
 
@@ -163,6 +166,7 @@ def detect(body: DetectIn):
         always=[a.model_dump() for a in body.always],
         never=body.never,
         min_score=body.min_score,
+        llm=body.llm,
     )
     if body.texts is None:
         return {"entities": results[0]}
