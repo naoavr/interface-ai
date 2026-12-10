@@ -1,6 +1,7 @@
 <?php
 /** IDDMask v2.2.0 — esqueleto das páginas autenticadas: barra lateral (trabalho) + barra de topo
  *  com o menu da conta no canto direito (definições: conta e consumo, acesso e segurança, regras).
+ *  Dentro de um projeto (v2.2.1), a barra mostra só esse projeto e «Todos os projetos» para voltar.
  *  A administração (/admin) é uma área à parte: não aparece na área de trabalho de ninguém,
  *  nem dos administradores; entra-se escrevendo /admin. */
 defined('IDDMASK') || exit;
@@ -70,6 +71,10 @@ $link = static function (string $href, string $label, string $ico, bool $on, str
   </nav>
   <nav class="navgroup navback" aria-label="Sair da administração">
     <?= $link('/', 'Área de trabalho', 'back', false) ?>
+  </nav>
+  <?php elseif ($ctx): ?>
+  <nav class="navgroup navback top" aria-label="Voltar">
+    <?= $link('/', 'Todos os projetos', 'back', false) ?>
   </nav>
   <?php else: ?>
   <nav class="navgroup" aria-label="Área de trabalho">

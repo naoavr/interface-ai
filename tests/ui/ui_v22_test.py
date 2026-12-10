@@ -77,6 +77,8 @@ with sync_playwright() as p:
     pa.set_input_files(".js-files", [TMP + "/contrato.txt"])
     time.sleep(2)
     worker()
+    nav = pa.inner_text(".appnav")
+    check("dentro do projeto: só o projeto e «Todos os projetos»", "Todos os projetos" in nav and "Equipas" not in nav and "Documentos" in nav)
     pa.goto(BASE + "/")
     card = pa.locator("section.list-card").bounding_box()
     main = pa.locator("main.main").bounding_box()

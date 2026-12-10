@@ -35,6 +35,10 @@ interface-ai/
     └── rotate/                    teste da rotação da chave-mestra
 ```
 
+## Alterações na v2.2.1
+
+- Dentro de um projeto, a barra lateral mostra só esse projeto (Documentos, Conversas, Análise e metadados, Acesso, Definições) e uma ligação «Todos os projetos» para voltar. Projetos e Equipas aparecem fora dos projetos.
+
 ## Alterações na v2.2.0
 
 Equipas, projetos partilhados e nova disposição da interface.
