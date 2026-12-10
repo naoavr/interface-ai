@@ -35,6 +35,10 @@ interface-ai/
     └── rotate/                    teste da rotação da chave-mestra
 ```
 
+## Alterações na v2.4.1
+
+- A barra lateral fica sempre aberta, também na página das conversas (antes encolhia para só ícones).
+
 ## Alterações na v2.4.0
 
 Modo API compatível com OpenAI: outros programas (n8n, scripts, aplicações internas) podem usar o IDDMask como gateway, com qualquer biblioteca compatível com OpenAI.

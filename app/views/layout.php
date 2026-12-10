@@ -15,7 +15,7 @@ $settingsViews = ['account', 'account_security', 'totp_setup', 'totp_codes', 'ru
 $ctxId = $ctx ? (int) $ctx['id'] : 0;
 $adminViews = ['admin', 'updates', 'prices', 'backups'];
 $inAdmin = $isAdmin && in_array($view, $adminViews, true);
-$rail = $view === 'chat';   // na conversa, a barra encolhe para dar espaço ao texto
+$rail = false;   // v2.4.1: a barra lateral fica sempre aberta, também nas conversas
 
 /** Ícones (traço 1.75, 20 px). */
 $icon = static function (string $name): string {
