@@ -58,6 +58,10 @@ use IDDMask\Web\View as V;
             <code class="mono js-select"><?= V::e($newToken) ?></code>
           </div>
         <?php endif; ?>
+        <?php if (is_file(dirname(__DIR__) . '/assets/iddmask-extension.zip')): ?>
+          <p class="small extlink"><b>Extensão do browser</b> (Chrome e Edge): mascara o que escreve ou cola no ChatGPT, Claude, Gemini, Copilot e Le Chat, com uma chave de acesso daqui.
+            <a href="/assets/iddmask-extension.zip" download>Descarregar a extensão</a> · instalar: abra chrome://extensions (ou edge://extensions), ligue o «Modo de programador», descompacte o ficheiro e use «Carregar descompactada».</p>
+        <?php endif; ?>
         <dl class="apiinfo">
           <dt>Endereço base</dt><dd class="mono"><?= $apiBase !== '/v1' ? V::e($apiBase) : 'https://&lt;endereço do IDDMask&gt;/v1' ?></dd>
           <dt>Pedidos</dt><dd class="mono">POST /chat/completions · GET /models</dd>

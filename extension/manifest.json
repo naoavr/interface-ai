@@ -1,0 +1,24 @@
+{
+  "manifest_version": 3,
+  "name": "IDDMask",
+  "version": "2.7.0",
+  "description": "Mascara os dados pessoais do que escreve ou cola no ChatGPT, Claude, Gemini e Copilot, através do seu servidor IDDMask.",
+  "permissions": ["storage"],
+  "optional_host_permissions": ["https://*/*", "http://*/*"],
+  "background": { "service_worker": "background.js" },
+  "options_page": "options.html",
+  "action": { "default_title": "IDDMask", "default_popup": "popup.html" },
+  "icons": { "16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png" },
+  "commands": {
+    "mask-prompt": { "suggested_key": { "default": "Ctrl+Shift+M", "mac": "Command+Shift+M" }, "description": "Mascarar o texto da caixa de pergunta" }
+  },
+  "content_scripts": [{
+    "matches": [
+      "https://chatgpt.com/*", "https://chat.openai.com/*", "https://claude.ai/*",
+      "https://gemini.google.com/*", "https://copilot.microsoft.com/*", "https://chat.mistral.ai/*"
+    ],
+    "js": ["content.js"],
+    "css": ["content.css"],
+    "run_at": "document_idle"
+  }]
+}

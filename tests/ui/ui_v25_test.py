@@ -32,7 +32,12 @@ with sync_playwright() as p:
     pg.goto(BASE + "/projects/new"); pg.fill("#name", "Projeto políticas"); pg.uncheck("input[name=review_required]")
     pg.click("button:has-text('Criar projeto')"); pg.wait_for_url(re.compile(r"/p/\d+$"))
     pid = re.search(r"/p/(\d+)", pg.url).group(1)
-    pg.set_input_files(".js-files", [TMP + "/c.txt"]); time.sleep(2)
+    pg.set_input_files(".js-files", [TMP + "/c.txt"])
+    for _ in range(40):   # espera que o envio termine antes de processar
+        n = subprocess.run(["php", ROOT + "/app/cli/iddmask.php", "doc:list", "ana@a.pt", pid], env=ENV, capture_output=True, text=True).stdout
+        if "c.txt" in n:
+            break
+        time.sleep(0.25)
     subprocess.run(["php", ROOT + "/app/cli/iddmask.php", "worker", "--once"], env=ENV, capture_output=True)
 
     pg.goto(BASE + "/p/%s/settings" % pid)

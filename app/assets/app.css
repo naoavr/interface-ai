@@ -537,3 +537,4 @@ body.rail .navproject-sub { display: none; }
 .sso-or::before, .sso-or::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
 @media (max-width: 1100px) { .auditfilter, .alertgrid { grid-template-columns: 1fr 1fr; } }
 .alertgrid { align-items: end; }
+.extlink { margin: 0 0 12px; padding: 10px 12px; background: var(--sunken); border: 1px solid var(--line2); border-radius: var(--r); }

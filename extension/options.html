@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="pt-PT">
+<head><meta charset="utf-8"><title>IDDMask — opções</title><link rel="stylesheet" href="ui.css"></head>
+<body>
+<main class="wrap">
+  <h1>IDDMask</h1>
+  <p class="lead">Mascara os dados pessoais do que escreve ou cola no ChatGPT, Claude, Gemini, Copilot e Le Chat, através do seu servidor IDDMask. O texto só vai para o seu servidor.</p>
+  <form id="f">
+    <label for="server">Endereço do IDDMask</label>
+    <input id="server" type="url" placeholder="https://iddmask.empresa.pt" required>
+    <label for="token">Chave de acesso</label>
+    <input id="token" type="password" placeholder="idm_…" autocomplete="off" required>
+    <p class="hint">Crie-a no IDDMask em Acesso e segurança › Acesso pela API. O projeto da chave define os marcadores, as regras e as políticas usados.</p>
+    <label class="check"><input id="pasteMask" type="checkbox" checked> Mascarar automaticamente o que colar nas caixas de pergunta</label>
+    <div class="actions"><button type="submit" class="primary">Guardar</button><button type="button" id="test">Testar ligação</button></div>
+    <p id="msg" role="status"></p>
+  </form>
+  <h2>Como usar</h2>
+  <ul>
+    <li><b>Colar</b> numa caixa de pergunta: o texto entra já mascarado (ex.: <code>[PESSOA_1]</code>, <code>[NIF_1]</code>).</li>
+    <li><b>Ctrl+Shift+M</b> ou o botão <b>Mascarar</b>, no canto inferior direito: mascara o que já escreveu na caixa.</li>
+    <li><b>Ver valores reais</b>: troca os marcadores das respostas pelos valores reais, só no seu ecrã.</li>
+  </ul>
+</main>
+<script src="options.js"></script>
+</body>
+</html>

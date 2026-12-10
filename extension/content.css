@@ -1,0 +1,9 @@
+.iddmask-bar { position: fixed; right: 16px; bottom: 16px; z-index: 2147483646; display: flex; align-items: center; gap: 6px; padding: 6px; background: #13202F; border-radius: 10px; box-shadow: 0 6px 20px rgba(0,0,0,.25); font: 500 13px/1.2 system-ui, -apple-system, "Segoe UI", sans-serif; }
+.iddmask-bar .iddmask-logo { color: #AEB9C7; padding: 0 6px 0 4px; font-weight: 650; }
+.iddmask-bar button { all: unset; cursor: pointer; padding: 7px 10px; border-radius: 7px; background: #1D2D40; color: #fff; }
+.iddmask-bar button:hover, .iddmask-bar button:focus-visible { background: #0E6B5C; }
+.iddmask-toast { position: fixed; right: 16px; bottom: 64px; z-index: 2147483647; max-width: 420px; padding: 10px 12px; border-radius: 8px; background: #E3F1EE; color: #0A5248; font: 13.5px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; box-shadow: 0 6px 20px rgba(0,0,0,.18); opacity: 0; transform: translateY(6px); transition: opacity .15s, transform .15s; pointer-events: none; }
+.iddmask-toast.on { opacity: 1; transform: none; }
+.iddmask-toast[data-kind="error"] { background: #FCEBE9; color: #A8241B; }
+.iddmask-toast[data-kind="info"] { background: #E7EEF9; color: #224F8F; }
+.iddmask-real { background: rgba(14,107,92,.12); border-radius: 3px; }

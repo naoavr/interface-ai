@@ -80,6 +80,10 @@ check("streaming: vários pedaços e [DONE]", s == 200 and len(chunks) > 5 and r
 check("streaming: valores reais, sem marcadores", "Marta Sousa Pinto" in text and not re.search(r"\[[A-Z]", text))
 check("streaming: uso no fim (include_usage)", any(c.get("usage") for c in chunks))
 
+s, r = call("POST", "/v1/iddmask/mask", token, {"text": "A Marta Sousa Pinto paga com o NIF 123456789."})
+check("extensão: mascarar sem enviar à IA", s == 200 and "[PESSOA_" in r["masked"] and "Marta" not in r["masked"] and "PESSOA" in r["types"])
+s2, r2 = call("POST", "/v1/iddmask/unmask", token, {"text": r.get("masked", "")})
+check("extensão: repor os valores reais", s2 == 200 and "Marta Sousa Pinto" in r2["text"] and "123456789" in r2["text"])
 s, r = call("POST", "/v1/chat/completions", token, {"model": "modelo-inventado", "messages": [{"role": "user", "content": "Olá"}]})
 check("modelo desconhecido: 404 model_not_found", s == 404 and r["error"]["code"] == "model_not_found")
 s, r = call("POST", "/v1/chat/completions", token, {"messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "x"}}]}]})

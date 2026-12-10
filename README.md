@@ -35,6 +35,30 @@ interface-ai/
     └── rotate/                    teste da rotação da chave-mestra
 ```
 
+## Alterações na v2.7.0
+
+Extensão do browser (Chrome e Edge) para o ChatGPT, Claude, Gemini, Copilot e Le Chat (Mistral).
+
+- **Colar** numa caixa de pergunta: o texto entra já mascarado. Pode desligar nas opções.
+- **Ctrl+Shift+M**, ou o botão **Mascarar** no canto inferior direito, mascara o que já está escrito na caixa.
+- **Ver valores reais** troca os marcadores das respostas pelos valores reais, só no ecrã de quem os pediu.
+- **Políticas** do projeto:
+  - «remover» e «bloquear» saem como `[REMOVIDO]`;
+  - com «bloquear», o texto não é inserido;
+  - «avisar» pede confirmação antes de inserir.
+- **Ligação**: usa uma chave de acesso do modo API (Acesso e segurança › Acesso pela API).
+  - A chave fica guardada na extensão e só é enviada ao servidor IDDMask indicado. O browser pede permissão só para esse endereço.
+  - A página da IA nunca vê a chave.
+  - O texto vai apenas para o servidor IDDMask; a extensão não envia nada para nenhuma IA por si.
+- **Pedidos novos na API**, usados pela extensão (auditoria `api_mask` e `api_unmask`, que contam para o alerta de pedidos pela API):
+  - `POST /v1/iddmask/mask`: mascara sem enviar a nenhuma IA;
+  - `POST /v1/iddmask/unmask`: repõe os valores reais dos marcadores do projeto.
+- **Instalação**: o instalador gera `/assets/iddmask-extension.zip`, com o link em Acesso e segurança. Para instalar no browser:
+  1. Abra `chrome://extensions` (ou `edge://extensions`) e ligue o «Modo de programador».
+  2. Descompacte o ficheiro e escolha «Carregar descompactada».
+  3. Nas opções da extensão, indique o endereço do IDDMask e a chave de acesso.
+- O código está em `extension/` (Manifest V3).
+
 ## Alterações na v2.6.0
 
 Auditoria, alertas e entrada única.
@@ -736,7 +760,8 @@ BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/u
 BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/ui/ui_v22_test.py
 BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/ui/ui_v24_test.py
 FAKE_LOG=/tmp/anthropic.log BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/ui/ui_v25_test.py
-MAIL_LOG=/tmp/mails.jsonl BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/ui/ui_v26_test.py   # precisa de [sso_oidc] a apontar para http://127.0.0.1:9913
+MAIL_LOG=/tmp/mails.jsonl BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/ui/ui_v26_test.py
+BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/extension/ext_test.py   # extensão carregada no Chromium   # precisa de [sso_oidc] a apontar para http://127.0.0.1:9913
 FAKE_LOG=/tmp/anthropic.log BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/api/api_test.py   # modo API (HTTP direto e biblioteca openai, se instalada)
 FAKE_LOG=/tmp/anthropic.log BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/ui/ui_v23_test.py   # precisa de [openai] e [local] a apontar para http://127.0.0.1:9912/v1
 ```

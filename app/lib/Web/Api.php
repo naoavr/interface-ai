@@ -52,7 +52,15 @@ final class Api
                 $this->chat($auth);
                 return;
             }
-            $this->error(404, 'Endpoint desconhecido. Disponíveis: GET /v1/models, POST /v1/chat/completions.', 'not_found');
+            if ($path === '/v1/iddmask/mask' && $method === 'POST') {
+                $this->mask($auth);
+                return;
+            }
+            if ($path === '/v1/iddmask/unmask' && $method === 'POST') {
+                $this->unmask($auth);
+                return;
+            }
+            $this->error(404, 'Endpoint desconhecido. Disponíveis: GET /v1/models, POST /v1/chat/completions, POST /v1/iddmask/mask, POST /v1/iddmask/unmask.', 'not_found');
         } catch (UserError $e) {
             $this->error(400, $e->getMessage(), 'invalid_request_error');
         } catch (NotFound $e) {
@@ -228,6 +236,51 @@ final class Api
                            'finish_reason' => self::finish($res['stop_reason'] ?? null)]],
             'usage' => $usage,
         ]);
+    }
+
+    /**
+     * v2.7.0 (extensão do browser): mascara um texto com os marcadores e as políticas do projeto,
+     * sem o enviar a nenhuma IA. "remover" e "bloquear" saem como [REMOVIDO]; "bloquear" responde 400;
+     * "avisar" devolve os tipos em "warn" para a extensão pedir confirmação.
+     */
+    private function mask(array $auth): void
+    {
+        $req = json_decode((string) file_get_contents('php://input', false, null, 0, self::MAX_BODY + 1), true);
+        $text = is_array($req) && is_string($req['text'] ?? null) ? $req['text'] : null;
+        if ($text === null || mb_strlen($text) > 200000) {
+            throw new UserError('Corpo inválido: é preciso {"text": "…"} (máx. 200 000 caracteres).');
+        }
+        $ws = $this->app->workspace($auth['user_id']);
+        $project = $ws->project($auth['project_id']);
+        $masked = $ws->masker($auth['project_id'])->maskText($text);
+        $policies = Policies::of($project);
+        $hit = Policies::check($masked, $policies);
+        if ($hit['block']) {
+            $this->app->audit($auth['user_id'], $auth['project_id'], 'policy_blocked', ['types' => $hit['block'], 'via' => 'extension']);
+            $this->error(400, 'Este projeto não permite enviar à IA: ' . Policies::labels($hit['block']) . '.', 'policy_blocked');
+            return;
+        }
+        $this->app->audit($auth['user_id'], $auth['project_id'], 'api_mask', ['chars' => mb_strlen($text), 'types' => Policies::typesIn($masked)]);
+        $this->json(200, [
+            'masked' => Policies::apply($masked, $policies),
+            'types' => Policies::typesIn($masked),
+            'warn' => $hit['warn'],
+            'warn_message' => $hit['warn'] ? 'O texto contém ' . Policies::labels($hit['warn']) . '. Vai sair mascarado, mas este projeto pede confirmação.' : null,
+        ]);
+    }
+
+    /** v2.7.0: repõe os valores reais dos marcadores do projeto num texto (só para quem tem acesso ao projeto). */
+    private function unmask(array $auth): void
+    {
+        $req = json_decode((string) file_get_contents('php://input', false, null, 0, self::MAX_BODY + 1), true);
+        $text = is_array($req) && is_string($req['text'] ?? null) ? $req['text'] : null;
+        if ($text === null || mb_strlen($text) > 200000) {
+            throw new UserError('Corpo inválido: é preciso {"text": "…"} (máx. 200 000 caracteres).');
+        }
+        $ws = $this->app->workspace($auth['user_id']);
+        $ws->project($auth['project_id']);
+        $this->app->audit($auth['user_id'], $auth['project_id'], 'api_unmask', ['tokens' => count(Policies::typesIn($text))]);
+        $this->json(200, ['text' => $ws->masker($auth['project_id'])->unmask($text, false)]);
     }
 
     /** Regista consumo, limites e auditoria; devolve o uso no formato OpenAI. */

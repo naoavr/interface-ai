@@ -5,3 +5,4 @@ venv/
 .env
 *.env
 !config/nlp.env.example
+app/assets/iddmask-extension.zip

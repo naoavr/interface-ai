@@ -24,7 +24,7 @@
 # =====================================================================
 set -euo pipefail
 
-IDD_VERSION="2.6.0"
+IDD_VERSION="2.7.0"
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 APP_USER="iddmask"
@@ -338,6 +338,15 @@ c_ok "Serviço iddmask-nlp ativo em ${URL}"
 install -d -m 0750 -o root -g "$APP_USER" "$APP_WEB" "$SQL_DIR"
 rsync -a --delete "${SRC_DIR}/app/" "${APP_WEB}/"
 rsync -a --delete "${SRC_DIR}/sql/" "${SQL_DIR}/"
+# v2.7.0: extensão do browser, para descarregar em Acesso e segurança
+if [ -d "${SRC_DIR}/extension" ]; then
+  (cd "${SRC_DIR}/extension" && python3 -c 'import os, sys, zipfile
+z = zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED)
+for root, _, files in os.walk("."):
+    for f in sorted(files):
+        z.write(os.path.join(root, f), os.path.relpath(os.path.join(root, f), "."))
+z.close()' "${APP_WEB}/assets/iddmask-extension.zip")
+fi
 chown -R root:"$APP_USER" "$APP_WEB" "$SQL_DIR"
 find "$APP_WEB" "$SQL_DIR" -type d -exec chmod 0750 {} +
 find "$APP_WEB" "$SQL_DIR" -type f -exec chmod 0640 {} +
