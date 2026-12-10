@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =====================================================================
-# IDDMask v2.0.0 — teste de ponta a ponta (multi-utilizador, isolamento,
+# IDDMask v2.2.0 — teste de ponta a ponta (multi-utilizador, isolamento,
 # mascaramento, cache). NÃO correr em produção: usa uma BD de teste.
 #
 # Requisitos: serviço NLP a correr, tests/e2e/fakes.py a correr
@@ -178,6 +178,52 @@ if [ "$(curl -s http://127.0.0.1:8090/health | python3 -c 'import json,sys;print
 else
   echo "  (serviço NLP sem LLM_MODEL: teste do modelo local ignorado)"
 fi
+
+echo "== v2.2.0: equipas, partilha e papéis"
+IDDMASK_SECRET=PalavraPasse123 $C user:add carla@teste.pt Carla >/dev/null
+UID_ANA=$(DB "SELECT id FROM users WHERE email='ana@teste.pt'")
+expect "Carla não vê o projeto da Ana" "$($C doc:list carla@teste.pt "$PA" 2>&1)" "não encontrado"
+expect "partilha avulsa como leitora" "$($C project:share ana@teste.pt "$PA" carla@teste.pt leitor)" "partilhado"
+expect "leitora vê os documentos" "$($C doc:list carla@teste.pt "$PA" | grep -c ready)" "2"
+printf 'Outro: Joana Ferreira Lopes, NIF 287654321.\n' > "$TMP/outro.txt"
+expect "leitora não carrega documentos" "$($C doc:add carla@teste.pt "$PA" "$TMP/outro.txt" 2>&1)" "não permite"
+expect "leitora não reprocessa" "$($C project:reprocess carla@teste.pt "$PA" 2>&1)" "não permite"
+expect "leitora não partilha" "$($C project:share carla@teste.pt "$PA" bruno@teste.pt leitor 2>&1)" "não permite"
+expect "Carla sem chave própria nem da plataforma: quem pergunta paga" "$($C ask carla@teste.pt "$PA" "Pergunta nova da Carla sem chave?" 2>&1)" "chave"
+$C user:platform carla@teste.pt on >/dev/null
+OUT=$($C ask carla@teste.pt "$PA" "Qual é o telemóvel do Carlos Manuel Ribeiro?" 2>&1)
+expect "leitora pergunta com a chave da plataforma" "$OUT" "chave platform"
+expect "o consumo fica na conta da Carla" "$(DB "SELECT COUNT(*) FROM api_usage a JOIN users u ON u.id=a.user_id WHERE u.email='carla@teste.pt' AND a.project_id=$PA")" "^[1-9]"
+CC=$(DB "SELECT c.id FROM conversations c JOIN users u ON u.id=c.user_id WHERE u.email='carla@teste.pt' ORDER BY c.id DESC LIMIT 1")
+CONV() { php -r 'require "'"${ROOT}"'/app/lib/bootstrap.php"; $a = IDDMask\App::boot(); $ws = $a->workspace((int) $a->db->value("SELECT id FROM users WHERE email = ?", [$argv[1]])); try { $c = $ws->conversation((int) $argv[2], $argv[3] === "w"); echo "VISIVEL"; } catch (IDDMask\NotFound $e) { echo "OCULTA"; }' "$1" "$2" "$3"; }
+expect "conversa da Carla é privada para a Ana (dona)" "$(CONV ana@teste.pt "$CC" r)" "OCULTA"
+php -r 'require "'"${ROOT}"'/app/lib/bootstrap.php"; $a = IDDMask\App::boot(); $a->workspace((int) $a->db->value("SELECT id FROM users WHERE email = ?", ["carla@teste.pt"]))->shareConversation((int) $argv[1], true);' "$CC"
+expect "partilhada: a Ana lê" "$(CONV ana@teste.pt "$CC" r)" "VISIVEL"
+expect "partilhada: a Ana não a continua" "$(CONV ana@teste.pt "$CC" w)" "OCULTA"
+expect "partilhada: o Bruno (sem acesso ao projeto) não a vê" "$(CONV bruno@teste.pt "$CC" r)" "OCULTA"
+expect "Ana não continua a conversa da Carla" "$($C ask ana@teste.pt "$PA" "E o NIF?" --conv="$CC" 2>&1)" "não encontrad"
+
+TE=$($C team:add ana@teste.pt "Equipa E2E" | grep -o '[0-9]\+')
+expect "Carla gestora da equipa" "$($C team:member ana@teste.pt "$TE" carla@teste.pt gestor)" "guardado"
+PT=$($C project:add carla@teste.pt "Projeto da equipa" --team="$TE" --no-review | grep -o '[0-9]\+')
+expect "projeto da equipa pertence ao dono da equipa" "$(DB "SELECT user_id FROM projects WHERE id=$PT")" "^${UID_ANA}$"
+expect "gestora não nomeia gestores" "$($C team:member carla@teste.pt "$TE" bruno@teste.pt gestor 2>&1)" "Só o dono"
+expect "gestora acrescenta o Bruno como leitor" "$($C team:member carla@teste.pt "$TE" bruno@teste.pt leitor)" "guardado"
+expect "gestora carrega documentos" "$($C doc:add carla@teste.pt "$PT" "$TMP/outro.txt")" "documento"
+$C worker --once >/dev/null
+expect "documento da equipa pronto" "$($C doc:list bruno@teste.pt "$PT")" "ready"
+expect "ficheiro guardado na área do dono" "$(DB "SELECT storage_path FROM documents WHERE project_id=$PT")" "^u${UID_ANA}/p${PT}/"
+expect "Bruno (leitor da equipa) não apaga" "$($C project:reprocess bruno@teste.pt "$PT" 2>&1)" "não permite"
+expect "a equipa não dá acesso aos projetos pessoais" "$($C doc:list bruno@teste.pt "$PA" 2>&1)" "não encontrado"
+$C team:member ana@teste.pt "$TE" bruno@teste.pt --remove >/dev/null
+expect "retirado da equipa perde o acesso" "$($C doc:list bruno@teste.pt "$PT" 2>&1)" "não encontrado"
+php -r 'require "'"${ROOT}"'/app/lib/bootstrap.php"; $a = IDDMask\App::boot(); $a->workspace((int) $a->db->value("SELECT id FROM users WHERE email = ?", ["ana@teste.pt"]))->teams()->delete((int) $argv[1]);' "$TE"
+expect "equipa apagada: projeto volta a pessoal da dona" "$(DB "SELECT COALESCE(team_id, 0) FROM projects WHERE id=$PT")" "^0$"
+expect "equipa apagada: a Carla perde o acesso" "$($C doc:list carla@teste.pt "$PT" 2>&1)" "não encontrado"
+expect "retirar a partilha" "$($C project:share ana@teste.pt "$PA" carla@teste.pt --remove)" "retirada"
+expect "sem partilha não há acesso" "$($C doc:list carla@teste.pt "$PA" 2>&1)" "não encontrado"
+expect "sem acesso ao projeto, a Carla já não abre a própria conversa" "$(CONV carla@teste.pt "$CC" r)" "OCULTA"
+expect "a dona continua a ler a conversa partilhada" "$(CONV ana@teste.pt "$CC" r)" "VISIVEL"
 
 echo "== apagar conta"
 expect "conta do Bruno apagada" "$($C user:delete bruno@teste.pt --yes)" "apagada"

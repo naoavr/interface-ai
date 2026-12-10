@@ -57,6 +57,7 @@ with sync_playwright() as p:
     login(pg, "ana@a.pt")
 
     # ---------------- projeto sem revisão + análise em massa
+    pg.goto(BASE + "/projects/new")   # v2.2.0: o formulário tem página própria
     pg.fill("#name", "Projeto análise")
     pg.uncheck("input[name=review_required]")
     pg.click("text=Criar projeto")
@@ -96,7 +97,7 @@ with sync_playwright() as p:
     check("página de cópias", r.status == 200 and "Cópias de segurança" in pg.content())
 
     # ---------------- 2FA
-    pg.goto(BASE + "/account")
+    pg.goto(BASE + "/account/security")
     pg.click("a:has-text('Ativar')")
     pg.wait_for_selector(".js-qr svg")
     check("QR gerado localmente", pg.locator(".js-qr svg").count() == 1)

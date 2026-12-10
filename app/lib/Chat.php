@@ -72,7 +72,7 @@ TXT;
 
         // ---------------- conversa e âmbito ----------------
         if (!empty($opt['conversation_id'])) {
-            $conv = $this->ws->conversation((int) $opt['conversation_id']);
+            $conv = $this->ws->conversation((int) $opt['conversation_id'], true);   // só o autor continua
             if ((int) $conv['project_id'] !== $projectId) {
                 throw new NotFound('Conversa');
             }
@@ -378,7 +378,7 @@ TXT;
         if (!empty($scope['document_ids'])) {
             $ids = array_map('intval', $scope['document_ids']);
             foreach ($ids as $id) {
-                $this->ws->document($id); // garante que é do utilizador
+                $this->ws->document($id); // garante que o utilizador tem acesso
             }
             $sql .= ' AND id IN (' . Db::in($ids) . ')';
             $params = array_merge($params, $ids);

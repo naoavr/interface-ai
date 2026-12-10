@@ -5,7 +5,7 @@ use IDDMask\Web\View as V;
 ?>
 <main class="main">
   <div class="page-head">
-    <div><div class="crumbs"><a href="/account">Conta e consumo</a></div><h1>Ativar verificação em dois passos</h1></div>
+    <div><div class="crumbs"><a href="/account/security">Acesso e segurança</a></div><h1>Ativar verificação em dois passos</h1></div>
   </div>
   <div class="grid2">
     <section class="card">
@@ -24,7 +24,7 @@ use IDDMask\Web\View as V;
           <label for="code">Código de 6 dígitos que a aplicação mostra</label>
           <input type="text" id="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required autofocus>
         </div>
-        <div class="actions"><button class="btn primary" type="submit">Ativar</button><a class="btn" href="/account">Cancelar</a></div>
+        <div class="actions"><button class="btn primary" type="submit">Ativar</button><a class="btn" href="/account/security">Cancelar</a></div>
         <p class="muted small mt12">A seguir são mostrados códigos de recuperação, para entrar se perder o telemóvel. Guarde-os num local seguro.</p>
       </form>
     </section>

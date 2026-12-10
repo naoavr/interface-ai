@@ -67,6 +67,7 @@ with sync_playwright() as p:
     pa = ctx.new_page(); track(pa)
     pa.on("dialog", lambda d: d.accept())
     login(pa, "ana@a.pt")
+    pa.goto(BASE + "/projects/new")   # v2.2.0: o formulário tem página própria
     pa.fill("#name", "Projeto streaming")
     pa.uncheck("input[name=review_required]")
     pa.click("text=Criar projeto")

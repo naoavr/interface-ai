@@ -51,6 +51,8 @@ with sync_playwright() as p:
     check("login (sem a administração na área de trabalho)", "Projetos" in pg.content() and "/admin" not in pg.content())
     pg.screenshot(path=SHOTS + "/1_projetos.png", full_page=True)
 
+    pg.goto(BASE + "/projects/new")   # v2.2.0: o formulário tem página própria
+
     pg.fill("#name", "Processo Silva vs. Alfa"); pg.fill("#instructions", "Analista jurídico. Responde em pt-PT.")
     pg.click("text=Criar projeto"); pg.wait_for_load_state()
     check("projeto criado", re.search(r"/p/\d+$", pg.url))
@@ -98,7 +100,7 @@ with sync_playwright() as p:
 
     for path, name in [("/account", "5_conta"), ("/rules", "6_regras"), ("/admin", "7_admin"), ("/p/%s/settings" % pid, "8_definicoes")]:
         pg.goto(BASE + path); pg.screenshot(path=SHOTS + "/%s.png" % name, full_page=True)
-    pg.goto(BASE + "/account"); check("página de conta", "Chave própria ativa" in pg.content())
+    pg.goto(BASE + "/account/security"); check("página de acesso e segurança", "Chave própria ativa" in pg.content())
 
     # largura de telemóvel
     m = b.new_context(viewport={"width": 390, "height": 844}, storage_state=ctx.storage_state())

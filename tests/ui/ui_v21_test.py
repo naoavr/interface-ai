@@ -55,6 +55,7 @@ with sync_playwright() as p:
     ctx = b.new_context(viewport={"width": 1440, "height": 900}, accept_downloads=True)
     pa = ctx.new_page(); track(pa)
     login(pa, "ana@a.pt")
+    pa.goto(BASE + "/projects/new")   # v2.2.0: o formulário tem página própria
     pa.fill("#name", "Projeto exportação")
     pa.uncheck("input[name=review_required]")
     pa.click("text=Criar projeto")
@@ -66,11 +67,11 @@ with sync_playwright() as p:
     did = pa.get_attribute("tr[data-doc]", "data-doc")
 
     check("menu Exportar no documento pronto", pa.locator("details.dd summary:has-text('Exportar')").count() == 1)
-    pa.click("details.dd summary")
-    check("menu abre com 5 opções", pa.locator(".dd-menu a:visible").count() == 5)
+    pa.click(".docs-card details.dd summary")
+    check("menu abre com 5 opções", pa.locator(".docs-card .dd-menu a:visible").count() == 5)
     pa.screenshot(path=TMP + "/menu.png")
     with pa.expect_download() as dl:
-        pa.click(".dd-menu a:has-text('PDF com marcadores')")
+        pa.click(".docs-card .dd-menu a:has-text('PDF com marcadores')")
     d = dl.value
     check("nome do ficheiro: contrato-mascarado.pdf", d.suggested_filename == "contrato-mascarado.pdf")
     data = open(d.path(), "rb").read()
@@ -114,7 +115,7 @@ with sync_playwright() as p:
     r = pb.request.get(BASE + "/d/%s/export?f=pdf&m=tokens" % did)
     check("Bruno não exporta documento da Ana (404)", r.status == 404 and b"%PDF" not in r.body())
     pb.goto(BASE + "/")
-    check("Bruno não vê o menu de exportação da Ana", pb.locator("details.dd").count() == 0)
+    check("Bruno não vê o menu de exportação da Ana", pb.locator(".docs-card details.dd").count() == 0)
 
     check("sem erros na consola (%d)" % len(errors), not errors)
     b.close()

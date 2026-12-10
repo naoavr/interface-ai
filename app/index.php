@@ -9,6 +9,7 @@ require __DIR__ . '/lib/bootstrap.php';
 
 use IDDMask\App;
 use IDDMask\NotFound;
+use IDDMask\UserError;
 use IDDMask\Web\Http;
 use IDDMask\Web\Pages;
 
@@ -45,6 +46,14 @@ $routes = [
     ['POST', '#^/account/2fa/disable$#',      fn() => $pages->account2faDisable()],
     ['GET',  '#^/$#',                         fn() => $pages->home()],
     ['POST', '#^/projects$#',                 fn() => $pages->projectCreate()],
+    ['GET',  '#^/projects/new$#',             fn() => $pages->projectNew()],
+    ['GET',  '#^/p/(\d+)/members$#',          fn($id) => $pages->projectMembers((int) $id)],
+    ['POST', '#^/p/(\d+)/members$#',          fn($id) => $pages->projectMembersPost((int) $id)],
+    ['GET',  '#^/teams$#',                    fn() => $pages->teams()],
+    ['POST', '#^/teams$#',                    fn() => $pages->teamCreate()],
+    ['GET',  '#^/t/(\d+)$#',                  fn($id) => $pages->team((int) $id)],
+    ['POST', '#^/t/(\d+)$#',                  fn($id) => $pages->teamPost((int) $id)],
+    ['POST', '#^/c/(\d+)/share$#',            fn($id) => $pages->conversationShare((int) $id)],
     ['GET',  '#^/p/(\d+)$#',                  fn($id) => $pages->project((int) $id)],
     ['GET',  '#^/p/(\d+)/status$#',           fn($id) => $pages->projectStatus((int) $id)],
     ['POST', '#^/p/(\d+)/upload$#',           fn($id) => $pages->upload((int) $id)],
@@ -66,6 +75,7 @@ $routes = [
     ['GET',  '#^/d/(\d+)/download$#',         fn($id) => $pages->download((int) $id)],
     ['GET',  '#^/d/(\d+)/export$#',           fn($id) => $pages->docExport((int) $id)],
     ['GET',  '#^/account$#',                  fn() => $pages->account()],
+    ['GET',  '#^/account/security$#',         fn() => $pages->accountSecurity()],
     ['POST', '#^/account/key$#',              fn() => $pages->accountKey()],
     ['POST', '#^/account/password$#',         fn() => $pages->accountPassword()],
     ['GET',  '#^/rules$#',                    fn() => $pages->rules()],
@@ -96,6 +106,13 @@ try {
         }
     }
     throw new NotFound('Página');
+} catch (UserError $e) {
+    // v2.2.0: ação que o papel não permite (ex.: leitor a abrir a revisão)
+    if (Http::wantsJson()) {
+        Http::json(['error' => $e->getMessage()], 403);
+    }
+    Http::render($app, 'error', ['title' => 'Sem permissão', 'message' => $e->getMessage(),
+        'layout' => Http::user($app) ? 'layout' : 'layout_bare'], 403);
 } catch (NotFound $e) {
     if (Http::wantsJson()) {
         Http::json(['error' => $e->getMessage()], 404);

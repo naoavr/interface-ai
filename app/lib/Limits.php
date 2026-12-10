@@ -97,7 +97,7 @@ final class Limits
         if ($source === 'platform') {
             $p = $this->platformLimit();
             if ($p !== null && $this->platformSpent() >= $p) {
-                throw new UserError('A chave da plataforma atingiu o limite de gasto deste mês. Pode usar a sua própria chave da Anthropic (Conta e consumo) ou falar com o administrador.');
+                throw new UserError('A chave da plataforma atingiu o limite de gasto deste mês. Pode usar a sua própria chave da Anthropic (Acesso e segurança) ou falar com o administrador.');
             }
         }
     }

@@ -202,6 +202,15 @@ final class Pages
         Http::render($this->app, 'projects', ['title' => 'Projetos', 'projects' => $ws->projects()]);
     }
 
+    /** v2.2.0: o formulário de novo projeto tem página própria (a lista ocupa a largura toda). */
+    public function projectNew(): void
+    {
+        $ws = $this->ws();
+        Http::render($this->app, 'project_new', [
+            'title' => 'Novo projeto', 'teams' => $ws->teams()->creatable(), 'teamId' => Http::int('team'),
+        ]);
+    }
+
     public function projectCreate(): void
     {
         $ws = $this->ws();
@@ -211,12 +220,114 @@ final class Pages
                 'description' => Http::str('description') ?: null,
                 'instructions' => Http::str('instructions') ?: null,
                 'review_required' => isset($_POST['review_required']),
+                'team_id' => Http::int('team_id') ?: null,
             ]);
             Http::redirect("/p/{$id}");
-        } catch (UserError $e) {
+        } catch (UserError | NotFound $e) {
             Http::flash('error', $e->getMessage());
-            Http::redirect('/');
+            Http::redirect('/projects/new');
         }
+    }
+
+    // ==================================================================
+    // Acesso ao projeto (v2.2.0)
+    // ==================================================================
+    public function projectMembers(int $pid): void
+    {
+        $ws = $this->ws();
+        $project = $ws->project($pid);
+        Http::render($this->app, 'project_members', [
+            'title' => 'Acesso · ' . $project['name'], 'project' => $project, 'members' => $ws->projectMembers($pid),
+            'myTeams' => $project['role'] === 'dono'
+                ? array_values(array_filter($ws->teams()->list(), static fn($t) => $t['role'] === 'dono')) : [],
+        ]);
+    }
+
+    public function projectMembersPost(int $pid): void
+    {
+        $ws = $this->ws();
+        $this->action(function () use ($ws, $pid) {
+            $a = Http::str('a');
+            if ($a === 'remove') {
+                $uid = Http::int('user_id');
+                $ws->unshareProject($pid, $uid);
+                if ($uid === $ws->userId) {
+                    Http::flash('ok', 'Deixou de ter acesso direto ao projeto.');
+                    Http::redirect('/');
+                }
+                return 'Acesso retirado.';
+            }
+            if ($a === 'team') {
+                $t = Http::int('team_id');
+                $ws->setProjectTeam($pid, $t ?: null);
+                return $t ? 'O projeto passou para a equipa.' : 'O projeto deixou de pertencer à equipa.';
+            }
+            $ws->shareProject($pid, Http::str('email'), Http::str('role'));
+            return 'Acesso guardado.';
+        }, "/p/{$pid}/members");
+    }
+
+    // ==================================================================
+    // Equipas (v2.2.0)
+    // ==================================================================
+    public function teams(): void
+    {
+        $ws = $this->ws();
+        Http::render($this->app, 'teams', ['title' => 'Equipas', 'teams' => $ws->teams()->list()]);
+    }
+
+    public function teamCreate(): void
+    {
+        $ws = $this->ws();
+        $this->action(function () use ($ws) {
+            $id = $ws->teams()->create(Http::str('name'));
+            Http::flash('ok', 'Equipa criada. Acrescente os membros.');
+            Http::redirect("/t/{$id}");
+        }, '/teams');
+    }
+
+    public function team(int $tid): void
+    {
+        $ws = $this->ws();
+        $teams = $ws->teams();
+        $team = $teams->team($tid);
+        Http::render($this->app, 'team', [
+            'title' => 'Equipa · ' . $team['name'], 'team' => $team, 'members' => $teams->members($tid),
+            'projects' => $teams->projects($tid),
+        ]);
+    }
+
+    public function teamPost(int $tid): void
+    {
+        $ws = $this->ws();
+        $teams = $ws->teams();
+        $this->action(function () use ($ws, $teams, $tid) {
+            switch (Http::str('a')) {
+                case 'rename':
+                    $teams->rename($tid, Http::str('name'));
+                    return 'Nome guardado.';
+                case 'remove':
+                    $uid = Http::int('user_id');
+                    $teams->removeMember($tid, $uid);
+                    if ($uid === $ws->userId) {
+                        Http::flash('ok', 'Saiu da equipa.');
+                        Http::redirect('/teams');
+                    }
+                    return 'Membro retirado.';
+                case 'delete':
+                    $t = $teams->team($tid, 'dono');
+                    if (Http::str('confirm') !== $t['name']) {
+                        throw new UserError('Para apagar, escreva o nome exato da equipa.');
+                    }
+                    $teams->delete($tid);
+                    Http::flash('ok', 'Equipa apagada. Os projetos dela passaram a ser projetos pessoais do dono.');
+                    Http::redirect('/teams');
+                    // no break (redirect termina)
+                default:
+                    $teams->setMember($tid, Http::str('email'), Http::str('role'));
+                    return 'Membro guardado.';
+            }
+        }, "/t/{$tid}");
     }
 
     public function project(int $pid): void
@@ -291,7 +402,7 @@ final class Pages
     public function projectSettings(int $pid): void
     {
         $ws = $this->ws();
-        $project = $ws->project($pid);
+        $project = $ws->project($pid, 'gestor');
         Http::render($this->app, 'project_settings', [
             'title' => 'Definições · ' . $project['name'], 'project' => $project, 'projects' => $ws->projects(),
             'types' => $project['mask_types'] ? json_decode((string) $project['mask_types'], true) : null,
@@ -502,10 +613,13 @@ final class Pages
     public function batchCancel(int $bid): void
     {
         $ws = $this->ws();
-        $pid = (int) $this->app->db->value(
-            'SELECT b.project_id FROM batches b JOIN projects p ON p.id = b.project_id WHERE b.id = ? AND p.user_id = ?', [$bid, $ws->userId]
-        );
+        $pid = (int) $this->app->db->value('SELECT project_id FROM batches WHERE id = ?', [$bid]);
         if (!$pid) {
+            throw new NotFound('Lote');
+        }
+        try {
+            $ws->project($pid);
+        } catch (NotFound $e) {
             throw new NotFound('Lote');
         }
         $this->action(function () use ($ws, $bid) {
@@ -588,7 +702,7 @@ final class Pages
         }
         $usesPlatform = !$u['has_own_key'] && (int) $u['allow_platform_key'];
         if ($usesPlatform && $s['platform_blocked']) {
-            return ['error', 'A chave da plataforma atingiu o limite de gasto deste mês. Pode adicionar a sua própria chave em Conta e consumo.'];
+            return ['error', 'A chave da plataforma atingiu o limite de gasto deste mês. Pode adicionar a sua própria chave em Acesso e segurança.'];
         }
         if ($s['pct'] !== null && $s['pct'] >= $s['warn_pct']) {
             return ['warn', "Já usou {$s['pct']}% do limite de gasto deste mês (US$ {$fmt($s['spent'])} de {$fmt($s['limit'])})."];
@@ -699,10 +813,22 @@ final class Pages
         exit;
     }
 
+    /** v2.2.0: o autor partilha (só leitura) ou deixa de partilhar a conversa com o projeto. */
+    public function conversationShare(int $cid): void
+    {
+        $ws = $this->ws();
+        $c = $ws->conversation($cid, true);
+        $this->action(function () use ($ws, $cid) {
+            $on = Http::str('shared') === '1';
+            $ws->shareConversation($cid, $on);
+            return $on ? 'Conversa partilhada com quem tem acesso ao projeto (só leitura).' : 'A conversa voltou a ser só sua.';
+        }, '/p/' . $c['project_id'] . '/chat?c=' . $cid);
+    }
+
     public function conversationDelete(int $cid): void
     {
         $ws = $this->ws();
-        $c = $ws->conversation($cid);
+        $c = $ws->conversation($cid, true);
         $this->action(function () use ($ws, $cid) {
             $ws->deleteConversation($cid);
             return 'Conversa apagada.';
@@ -717,11 +843,20 @@ final class Pages
         $ws = $this->ws();
         $user = $this->app->users()->get($ws->userId);
         Http::render($this->app, 'account', [
-            'title' => 'Conta', 'user' => $user, 'usage' => $ws->usage(),
+            'title' => 'Conta e consumo', 'user' => $user, 'usage' => $ws->usage(),
             'limits' => $this->app->limits()->status($ws->userId),
+            'projectNames' => array_column($ws->projects(true), 'name', 'id'),
+        ]);
+    }
+
+    /** v2.2.0: chave da API, verificação em dois passos e palavra-passe numa página própria. */
+    public function accountSecurity(): void
+    {
+        $ws = $this->ws();
+        Http::render($this->app, 'account_security', [
+            'title' => 'Acesso e segurança', 'user' => $this->app->users()->get($ws->userId),
             'codesLeft' => $this->app->users()->recoveryCodesLeft($ws->userId),
             'platformAvailable' => $this->app->config->str('anthropic', 'platform_key') !== '',
-            'projectNames' => array_column($ws->projects(true), 'name', 'id'),
         ]);
     }
 
@@ -733,7 +868,7 @@ final class Pages
         $ws = $this->ws();
         $users = $this->app->users();
         if ($users->totpEnabled($ws->userId)) {
-            Http::redirect('/account');
+            Http::redirect('/account/security');
         }
         $_SESSION['totp_setup'] ??= \IDDMask\Totp::newSecret();
         $u = $users->get($ws->userId);
@@ -767,7 +902,7 @@ final class Pages
         Http::checkCsrf();
         if (!$this->app->users()->verifySecondFactor($ws->userId, Http::str('code'))) {
             Http::flash('error', 'Código inválido.');
-            Http::redirect('/account');
+            Http::redirect('/account/security');
         }
         $codes = $this->app->users()->newRecoveryCodes($ws->userId);
         Http::render($this->app, 'totp_codes', ['title' => 'Códigos de recuperação', 'codes' => $codes, 'first' => false]);
@@ -787,7 +922,7 @@ final class Pages
             }
             $users->disableTotp($ws->userId);
             return 'Verificação em dois passos desativada.';
-        }, '/account');
+        }, '/account/security');
     }
 
     public function accountKey(): void
@@ -800,7 +935,7 @@ final class Pages
             }
             $this->app->users()->setApiKey($ws->userId, (string) ($_POST['api_key'] ?? ''));
             return 'Chave validada e guardada (cifrada).';
-        }, '/account');
+        }, '/account/security');
     }
 
     public function accountPassword(): void
@@ -817,7 +952,7 @@ final class Pages
             $this->app->users()->setPassword($ws->userId, (string) $_POST['new']);
             Http::login($ws->userId);   // esta sessão continua; as outras terminam
             return 'Palavra-passe alterada. As outras sessões abertas foram terminadas.';
-        }, '/account');
+        }, '/account/security');
     }
 
     // ==================================================================
@@ -826,9 +961,19 @@ final class Pages
     public function rules(): void
     {
         $ws = $this->ws();
+        // as minhas regras + as regras dos projetos partilhados comigo onde sou editor ou acima
+        $projects = $ws->projects(true);
+        $editable = array_values(array_filter($projects, static fn($p) => \IDDMask\Workspace::can($p['role'], 'editor')));
+        $rules = $ws->rules();
+        foreach ($editable as $p) {
+            if ($p['role'] !== 'dono') {
+                $rules = array_merge($rules, $ws->rules((int) $p['id']));
+            }
+        }
         Http::render($this->app, 'rules', [
-            'title' => 'Regras de mascaramento', 'rules' => $ws->rules(),
-            'projectNames' => array_column($ws->projects(true), 'name', 'id'),
+            'title' => 'Regras de mascaramento', 'rules' => $rules,
+            'projectNames' => array_column($projects, 'name', 'id'),
+            'editableNames' => array_column($editable, 'name', 'id'),
         ]);
     }
 

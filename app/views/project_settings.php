@@ -94,6 +94,7 @@ $active = $types ?: $defaultTypes;
     </form>
   </section>
 
+  <?php if ($project['role'] === 'dono'): ?>
   <section class="card danger-zone">
     <div class="card-h"><h2>Apagar projeto</h2></div>
     <form class="card-b js-confirm" data-confirm="Apagar o projeto e TODOS os documentos, conversas e dados? Não há forma de recuperar." method="post" action="/p/<?= $pid ?>/delete">
@@ -105,4 +106,5 @@ $active = $types ?: $defaultTypes;
       </div>
     </form>
   </section>
+  <?php endif; ?>
 </main>

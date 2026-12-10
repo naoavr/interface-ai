@@ -1,11 +1,20 @@
 <?php
 /**
- * IDDMask v1.2.0 — área de trabalho de um utilizador
+ * IDDMask v2.2.0 — área de trabalho de um utilizador
  *
  * PONTO ÚNICO DE ISOLAMENTO: todo o acesso a projetos, pastas, documentos,
  * regras e conversas passa por esta classe, criada com o id do utilizador
- * autenticado. Cada consulta filtra pelo dono; um recurso de outro
- * utilizador dá exatamente o mesmo erro que um recurso inexistente.
+ * autenticado. Um recurso a que o utilizador não tem acesso dá exatamente o
+ * mesmo erro que um recurso inexistente.
+ *
+ * Acesso a um projeto (v2.2.0): dono, membro direto (project_members) ou
+ * membro da equipa do projeto (team_members). Papel efetivo = o mais alto:
+ *   leitor  ver documentos e valores reais, perguntar, exportar, descarregar
+ *   editor  + carregar, pastas, rever, apagar e reprocessar documentos, regras do projeto
+ *   gestor  + definições do projeto e gestão de quem tem acesso
+ *   dono    + apagar o projeto e mudá-lo de/para uma equipa
+ * Os dados do projeto (chave, ficheiros, regras) ficam ligados ao DONO
+ * (projects.user_id); quem age (consumo, conversas, auditoria) é o utilizador.
  */
 declare(strict_types=1);
 
@@ -18,6 +27,9 @@ final class Workspace
     private App $app;
     private Db $db;
     public int $userId;
+
+    public const ROLES = ['leitor' => 1, 'editor' => 2, 'gestor' => 3, 'dono' => 4];
+    public const ROLE_LABELS = ['leitor' => 'Leitor', 'editor' => 'Editor', 'gestor' => 'Gestor', 'dono' => 'Dono'];
 
     /** @var array<int, ProjectKey> */
     private array $keys = [];
@@ -41,16 +53,49 @@ final class Workspace
     // ==================================================================
     // Projetos
     // ==================================================================
+    /** Junções que dão o papel do utilizador em cada projeto (usar com accessParams()). */
+    private const ACCESS_JOIN = '
+             LEFT JOIN project_members pm ON pm.project_id = p.id AND pm.user_id = ?
+             LEFT JOIN teams t ON t.id = p.team_id
+             LEFT JOIN team_members tm ON tm.team_id = p.team_id AND tm.user_id = ?';
+    private const ACCESS_WHERE = '(p.user_id = ? OR pm.user_id IS NOT NULL OR tm.user_id IS NOT NULL)';
+
+    /** Papel efetivo a partir de uma linha com user_id, direct_role e team_role. */
+    private function roleOf(array $row): string
+    {
+        if ((int) $row['user_id'] === $this->userId) {
+            return 'dono';
+        }
+        $best = 'leitor';
+        foreach ([$row['direct_role'] ?? null, $row['team_role'] ?? null] as $r) {
+            if ($r !== null && (self::ROLES[$r] ?? 0) > self::ROLES[$best]) {
+                $best = $r;
+            }
+        }
+        return $best;
+    }
+
+    public static function can(string $role, string $need): bool
+    {
+        return (self::ROLES[$role] ?? 0) >= (self::ROLES[$need] ?? 99);
+    }
+
+    /** Projetos próprios, partilhados comigo e das minhas equipas (com 'role', 'team_name', 'owner_name'). */
     public function projects(bool $includeArchived = false): array
     {
-        return $this->db->all(
-            'SELECT p.id, p.name, p.description, p.default_model, p.review_required, p.created_at, p.archived_at,
+        $rows = $this->db->all(
+            'SELECT p.id, p.user_id, p.team_id, p.name, p.description, p.default_model, p.review_required, p.created_at, p.archived_at,
+                    pm.role AS direct_role, tm.role AS team_role, t.name AS team_name, u.name AS owner_name,
                     (SELECT COUNT(*) FROM documents d WHERE d.project_id = p.id) AS documents
-             FROM projects p
-             WHERE p.user_id = ?' . ($includeArchived ? '' : ' AND p.archived_at IS NULL') . '
+             FROM projects p JOIN users u ON u.id = p.user_id' . self::ACCESS_JOIN . '
+             WHERE ' . self::ACCESS_WHERE . ($includeArchived ? '' : ' AND p.archived_at IS NULL') . '
              ORDER BY p.name',
-            [$this->userId]
+            [$this->userId, $this->userId, $this->userId]
         );
+        foreach ($rows as &$r) {
+            $r['role'] = $this->roleOf($r);
+        }
+        return $rows;
     }
 
     public function createProject(string $name, array $opts = []): int
@@ -59,13 +104,24 @@ final class Workspace
         if ($name === '') {
             throw new UserError('Indique o nome do projeto.');
         }
-        [$key, $keyEnc] = $this->app->crypto->newProjectKey($this->userId);
+        // projeto de uma equipa: pertence ao dono da equipa (gestores da equipa podem criá-lo)
+        $owner = $this->userId;
+        $teamId = !empty($opts['team_id']) ? (int) $opts['team_id'] : null;
+        if ($teamId !== null) {
+            $team = $this->teams()->team($teamId);
+            if (!self::can($team['role'], 'gestor')) {
+                throw new UserError('Só o dono e os gestores da equipa podem criar projetos na equipa.');
+            }
+            $owner = (int) $team['owner_id'];
+        }
+        [$key, $keyEnc] = $this->app->crypto->newProjectKey($owner);
         sodium_memzero($key);
         $id = $this->db->insert(
-            'INSERT INTO projects (user_id, name, description, instructions, default_model, review_required, cache_ttl, key_enc, key_version)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            'INSERT INTO projects (user_id, team_id, name, description, instructions, default_model, review_required, cache_ttl, key_enc, key_version)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
             [
-                $this->userId,
+                $owner,
+                $teamId,
                 mb_substr($name, 0, 190),
                 $opts['description'] ?? null,
                 $opts['instructions'] ?? null,
@@ -76,23 +132,40 @@ final class Workspace
                 $this->app->crypto->currentVersion(),
             ]
         );
-        $this->app->audit($this->userId, $id, 'project_created');
+        $this->app->audit($this->userId, $id, 'project_created', $teamId ? ['team_id' => $teamId] : []);
         return $id;
     }
 
-    /** Projeto do utilizador, ou NotFound. */
-    public function project(int $projectId): array
+    /**
+     * Projeto a que o utilizador tem acesso (com 'role', 'team_name', 'owner_name'), ou NotFound.
+     * $need: papel mínimo; abaixo dele dá UserError (o projeto existe para este utilizador).
+     */
+    public function project(int $projectId, string $need = 'leitor'): array
     {
-        $p = $this->db->one('SELECT * FROM projects WHERE id = ? AND user_id = ?', [$projectId, $this->userId]);
+        $p = $this->db->one(
+            'SELECT p.*, pm.role AS direct_role, tm.role AS team_role, t.name AS team_name, u.name AS owner_name
+             FROM projects p JOIN users u ON u.id = p.user_id' . self::ACCESS_JOIN . '
+             WHERE p.id = ? AND ' . self::ACCESS_WHERE,
+            [$this->userId, $this->userId, $projectId, $this->userId]
+        );
         if (!$p) {
             throw new NotFound('Projeto');
+        }
+        $p['role'] = $this->roleOf($p);
+        if (!self::can($p['role'], $need)) {
+            throw new UserError('O seu papel neste projeto (' . self::ROLE_LABELS[$p['role']] . ') não permite esta ação.');
         }
         return $p;
     }
 
+    public function teams(): Teams
+    {
+        return new Teams($this);
+    }
+
     public function updateProject(int $projectId, array $fields): void
     {
-        $this->project($projectId);
+        $this->project($projectId, 'gestor');
         $allowed = [
             'name' => 's', 'description' => 's', 'instructions' => 's', 'default_model' => 's', 'batch_model' => 's',
             'review_required' => 'b', 'llm_check' => 'b', 'cache_ttl' => 'ttl', 'full_doc_words' => 'i',
@@ -119,20 +192,20 @@ final class Workspace
         }
         if ($sets) {
             $vals[] = $projectId;
-            $vals[] = $this->userId;
-            $this->db->run('UPDATE projects SET ' . implode(', ', $sets) . ' WHERE id = ? AND user_id = ?', $vals);
+            $this->db->run('UPDATE projects SET ' . implode(', ', $sets) . ' WHERE id = ?', $vals);
         }
     }
 
     public function deleteProject(int $projectId): void
     {
-        $this->project($projectId);
-        $this->db->tx(function (Db $db) use ($projectId) {
-            $db->run('DELETE FROM jobs WHERE project_id = ? AND user_id = ?', [$projectId, $this->userId]);
-            $db->run('DELETE FROM mask_rules WHERE project_id = ? AND user_id = ?', [$projectId, $this->userId]);
-            $db->run('DELETE FROM projects WHERE id = ? AND user_id = ?', [$projectId, $this->userId]);
+        $p = $this->project($projectId, 'dono');
+        $owner = (int) $p['user_id'];
+        $this->db->tx(function (Db $db) use ($projectId, $owner) {
+            $db->run('DELETE FROM jobs WHERE project_id = ?', [$projectId]);
+            $db->run('DELETE FROM mask_rules WHERE project_id = ? AND user_id = ?', [$projectId, $owner]);
+            $db->run('DELETE FROM projects WHERE id = ? AND user_id = ?', [$projectId, $owner]);
         });
-        Storage::removeTree($this->app->storageDir . "/u{$this->userId}/p{$projectId}");
+        Storage::removeTree($this->app->storageDir . "/u{$owner}/p{$projectId}");
         unset($this->keys[$projectId]);
         $this->app->audit($this->userId, $projectId, 'project_deleted');
     }
@@ -141,7 +214,7 @@ final class Workspace
     {
         if (!isset($this->keys[$projectId])) {
             $p = $this->project($projectId);
-            $this->keys[$projectId] = $this->app->crypto->openProjectKey($p['key_enc'], $this->userId);
+            $this->keys[$projectId] = $this->app->crypto->openProjectKey($p['key_enc'], (int) $p['user_id']);
         }
         return $this->keys[$projectId];
     }
@@ -183,7 +256,7 @@ final class Workspace
     /** Cria (se preciso) toda a cadeia "A/B/C" e devolve o id da última. "" = raiz (0). */
     public function ensureFolder(int $projectId, string $path): int
     {
-        $this->project($projectId);
+        $this->project($projectId, 'editor');
         $path = Text::cleanPath($path);
         if ($path === '') {
             return 0;
@@ -214,11 +287,8 @@ final class Workspace
 
     public function folder(int $projectId, int $folderId): array
     {
-        $f = $this->db->one(
-            'SELECT f.* FROM folders f JOIN projects p ON p.id = f.project_id
-             WHERE f.id = ? AND f.project_id = ? AND p.user_id = ?',
-            [$folderId, $projectId, $this->userId]
-        );
+        $this->project($projectId);
+        $f = $this->db->one('SELECT f.* FROM folders f WHERE f.id = ? AND f.project_id = ?', [$folderId, $projectId]);
         if (!$f) {
             throw new NotFound('Pasta');
         }
@@ -257,7 +327,7 @@ final class Workspace
      */
     public function addDocument(int $projectId, string $tmpFile, string $originalName, string $folderPath = ''): array
     {
-        $this->project($projectId);
+        $owner = (int) $this->project($projectId, 'editor')['user_id'];
         if (!is_file($tmpFile)) {
             throw new UserError('Ficheiro não encontrado.');
         }
@@ -283,7 +353,7 @@ final class Workspace
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
             [$projectId, $folderId, $name, '', $sha, $mime, $size, 'pending', $this->userId]
         );
-        $rel = Storage::relPath($this->userId, $projectId, $docId);
+        $rel = Storage::relPath($owner, $projectId, $docId);
         $abs = $this->app->storageDir . '/' . $rel;
         try {
             Storage::ensureDir(dirname($abs));
@@ -293,20 +363,27 @@ final class Workspace
             throw $e;
         }
         $this->db->run('UPDATE documents SET storage_path = ? WHERE id = ?', [$rel, $docId]);
-        $this->app->jobs()->enqueue('process_document', $this->userId, $projectId, $docId);
+        // o processamento corre como o dono (tem sempre acesso, mesmo que quem carregou deixe o projeto)
+        $this->app->jobs()->enqueue('process_document', $owner, $projectId, $docId);
         $this->app->audit($this->userId, $projectId, 'upload', ['document_id' => $docId]);
         return ['id' => $docId, 'duplicate' => false];
     }
 
-    public function document(int $documentId): array
+    public function document(int $documentId, string $need = 'leitor'): array
     {
-        $d = $this->db->one(
-            'SELECT d.* FROM documents d JOIN projects p ON p.id = d.project_id WHERE d.id = ? AND p.user_id = ?',
-            [$documentId, $this->userId]
-        );
+        $d = $this->db->one('SELECT d.* FROM documents d WHERE d.id = ?', [$documentId]);
         if (!$d) {
             throw new NotFound('Documento');
         }
+        try {
+            $p = $this->project((int) $d['project_id']);
+        } catch (NotFound $e) {
+            throw new NotFound('Documento');
+        }
+        if (!self::can($p['role'], $need)) {
+            $this->project((int) $d['project_id'], $need);   // UserError com a explicação
+        }
+        $d['owner_id'] = (int) $p['user_id'];
         return $d;
     }
 
@@ -330,7 +407,7 @@ final class Workspace
 
     public function deleteDocument(int $documentId): void
     {
-        $d = $this->document($documentId);
+        $d = $this->document($documentId, 'editor');
         $this->db->run('DELETE FROM jobs WHERE document_id = ?', [$documentId]);
         $this->db->run('DELETE FROM documents WHERE id = ?', [$documentId]);
         if ($d['storage_path'] !== '') {
@@ -342,13 +419,13 @@ final class Workspace
     /** Volta a processar um documento (ex.: depois de um erro). */
     public function reprocessDocument(int $documentId): void
     {
-        $d = $this->document($documentId);
+        $d = $this->document($documentId, 'editor');
         if (in_array($d['status'], ['pending', 'extracting', 'detecting', 'masking', 'embedding'], true)) {
             throw new UserError('O documento já está a ser processado.');
         }
         $this->db->run("UPDATE documents SET status = 'pending', error_msg = NULL WHERE id = ?", [$documentId]);
         $this->db->run('DELETE FROM document_staging WHERE document_id = ?', [$documentId]);
-        $this->app->jobs()->enqueue('process_document', $this->userId, (int) $d['project_id'], $documentId);
+        $this->app->jobs()->enqueue('process_document', $d['owner_id'], (int) $d['project_id'], $documentId);
     }
 
     /**
@@ -359,7 +436,7 @@ final class Workspace
      */
     public function reprocessProject(int $projectId, bool $skipReview = false): array
     {
-        $this->project($projectId);
+        $owner = (int) $this->project($projectId, 'editor')['user_id'];
         $busy = ['pending', 'extracting', 'detecting', 'masking', 'embedding'];
         $queued = 0;
         $skipped = 0;
@@ -371,14 +448,14 @@ final class Workspace
             $id = (int) $d['id'];
             $this->db->run("UPDATE documents SET status = 'pending', error_msg = NULL WHERE id = ?", [$id]);
             $this->db->run('DELETE FROM document_staging WHERE document_id = ?', [$id]);
-            $this->app->jobs()->enqueue('process_document', $this->userId, $projectId, $id, $skipReview ? ['skip_review' => true] : null);
+            $this->app->jobs()->enqueue('process_document', $owner, $projectId, $id, $skipReview ? ['skip_review' => true] : null);
             $queued++;
         }
         $this->app->audit($this->userId, $projectId, 'project_reprocess', ['documents' => $queued, 'skip_review' => $skipReview]);
         return ['queued' => $queued, 'busy' => $skipped];
     }
 
-    /** Desencripta o original para um ficheiro temporário (descarga pelo dono). */
+    /** Desencripta o original para um ficheiro temporário (descarga por qualquer membro). */
     public function decryptOriginal(int $documentId): string
     {
         $d = $this->document($documentId);
@@ -416,10 +493,10 @@ final class Workspace
         return ['documents' => $docs, 'entity_types' => $types, 'chunks' => $chunks, 'usage' => $usage];
     }
 
-    /** Dados da revisão (texto real + entidades detetadas). Só para o dono. */
+    /** Dados da revisão (texto real + entidades detetadas). Editor ou acima. */
     public function reviewData(int $documentId): array
     {
-        $d = $this->document($documentId);
+        $d = $this->document($documentId, 'editor');
         $data = $this->indexer()->loadStaging($d);
         $this->app->audit($this->userId, (int) $d['project_id'], 'review_opened', ['document_id' => $documentId]);
         return $data;
@@ -431,13 +508,13 @@ final class Workspace
      */
     public function confirmReview(int $documentId, array $exclude = [], array $add = [], bool $saveRules = false): void
     {
-        $d = $this->document($documentId);
+        $d = $this->document($documentId, 'editor');
         if ($d['status'] !== 'review') {
             throw new UserError('Este documento não está em revisão.');
         }
         $this->indexer()->saveDecisions($d, $exclude, $add, $saveRules);
         $this->db->run("UPDATE documents SET status = 'masking' WHERE id = ?", [$documentId]);
-        $this->app->jobs()->enqueue('reindex_document', $this->userId, (int) $d['project_id'], $documentId);
+        $this->app->jobs()->enqueue('reindex_document', $d['owner_id'], (int) $d['project_id'], $documentId);
     }
 
     // ==================================================================
@@ -452,9 +529,8 @@ final class Workspace
         if (mb_strlen($term) < 2) {
             throw new UserError('Termo demasiado curto.');
         }
-        if ($projectId) {
-            $this->project($projectId);
-        }
+        // regras de um projeto pertencem ao projeto (guardadas com o dono); as gerais são de quem as cria
+        $owner = $projectId ? (int) $this->project($projectId, 'editor')['user_id'] : $this->userId;
         if ($entityType !== null && !in_array($entityType, Text::TYPES, true)) {
             $entityType = 'TERMO';
         }
@@ -463,23 +539,30 @@ final class Workspace
             'INSERT INTO mask_rules (user_id, project_id, rule_type, term_enc, term_hash, entity_type)
              VALUES (?, ?, ?, ?, ?, ?)
              ON DUPLICATE KEY UPDATE entity_type = VALUES(entity_type)',
-            [$this->userId, $projectId, $ruleType, $c->sealRuleTerm($term, $this->userId),
-             $c->ruleHash($term, $this->userId), $ruleType === 'always' ? ($entityType ?? 'TERMO') : null]
+            [$owner, $projectId, $ruleType, $c->sealRuleTerm($term, $owner),
+             $c->ruleHash($term, $owner), $ruleType === 'always' ? ($entityType ?? 'TERMO') : null]
         );
     }
 
-    /** @param int|null $projectId null = todas; 0 = só as gerais */
+    /**
+     * @param int|null $projectId null = as minhas (gerais + dos meus projetos); 0 = só as gerais;
+     *                            >0 = as desse projeto (de qualquer membro com acesso)
+     */
     public function rules(?int $projectId = null): array
     {
-        $sql = 'SELECT id, project_id, rule_type, term_enc, entity_type, created_at FROM mask_rules WHERE user_id = ?';
-        $params = [$this->userId];
+        $owner = $this->userId;
+        $sql = 'SELECT id, user_id, project_id, rule_type, term_enc, entity_type, created_at FROM mask_rules WHERE user_id = ?';
+        if ($projectId) {
+            $owner = (int) $this->project($projectId)['user_id'];
+        }
+        $params = [$owner];
         if ($projectId !== null) {
             $sql .= ' AND project_id = ?';
             $params[] = $projectId;
         }
         $out = [];
         foreach ($this->db->all($sql . ' ORDER BY id', $params) as $r) {
-            $r['term'] = $this->app->crypto->openRuleTerm($r['term_enc'], $this->userId);
+            $r['term'] = $this->app->crypto->openRuleTerm($r['term_enc'], (int) $r['user_id']);
             unset($r['term_enc']);
             $out[] = $r;
         }
@@ -488,20 +571,39 @@ final class Workspace
 
     public function deleteRule(int $ruleId): void
     {
-        $this->db->run('DELETE FROM mask_rules WHERE id = ? AND user_id = ?', [$ruleId, $this->userId]);
+        $r = $this->db->one('SELECT user_id, project_id FROM mask_rules WHERE id = ?', [$ruleId]);
+        if (!$r) {
+            return;
+        }
+        if ((int) $r['project_id'] > 0) {
+            try {
+                $p = $this->project((int) $r['project_id'], 'editor');
+            } catch (NotFound $e) {
+                return;
+            }
+            if ((int) $p['user_id'] !== (int) $r['user_id']) {
+                return;
+            }
+        } elseif ((int) $r['user_id'] !== $this->userId) {
+            return;
+        }
+        $this->db->run('DELETE FROM mask_rules WHERE id = ?', [$ruleId]);
     }
 
-    /** Regras efetivas para um projeto: as gerais do utilizador + as do projeto. */
+    /**
+     * Regras efetivas para um projeto: as gerais do DONO + as do projeto. Iguais para todos os
+     * membros, para que o mesmo valor seja sempre mascarado da mesma forma.
+     */
     public function rulesFor(int $projectId): array
     {
-        $this->project($projectId);
+        $owner = (int) $this->project($projectId)['user_id'];
         $always = [];
         $never = [];
         foreach ($this->db->all(
             'SELECT rule_type, term_enc, entity_type FROM mask_rules WHERE user_id = ? AND project_id IN (0, ?)',
-            [$this->userId, $projectId]
+            [$owner, $projectId]
         ) as $r) {
-            $term = $this->app->crypto->openRuleTerm($r['term_enc'], $this->userId);
+            $term = $this->app->crypto->openRuleTerm($r['term_enc'], $owner);
             if ($r['rule_type'] === 'always') {
                 $always[] = ['term' => $term, 'type' => $r['entity_type'] ?: 'TERMO'];
             } else {
@@ -512,32 +614,135 @@ final class Workspace
     }
 
     // ==================================================================
+    // Quem tem acesso a um projeto
+    // ==================================================================
+    /** Dono, membros diretos e membros da equipa, com o papel efetivo de cada um. */
+    public function projectMembers(int $projectId): array
+    {
+        $p = $this->project($projectId);
+        $people = [];
+        $owner = $this->db->one('SELECT id, name, email FROM users WHERE id = ?', [(int) $p['user_id']]);
+        $people[(int) $owner['id']] = $owner + ['role' => 'dono', 'direct_role' => null, 'team_role' => null];
+        if ($p['team_id']) {
+            foreach ($this->db->all(
+                'SELECT u.id, u.name, u.email, tm.role FROM team_members tm JOIN users u ON u.id = tm.user_id WHERE tm.team_id = ?',
+                [(int) $p['team_id']]
+            ) as $m) {
+                $people[(int) $m['id']] ??= ['id' => $m['id'], 'name' => $m['name'], 'email' => $m['email'], 'direct_role' => null];
+                $people[(int) $m['id']]['team_role'] = $m['role'];
+            }
+        }
+        foreach ($this->db->all(
+            'SELECT u.id, u.name, u.email, pm.role FROM project_members pm JOIN users u ON u.id = pm.user_id WHERE pm.project_id = ?',
+            [$projectId]
+        ) as $m) {
+            $people[(int) $m['id']] ??= ['id' => $m['id'], 'name' => $m['name'], 'email' => $m['email'], 'team_role' => null];
+            $people[(int) $m['id']]['direct_role'] = $m['role'];
+        }
+        foreach ($people as $id => &$x) {
+            if (($x['role'] ?? null) !== 'dono') {
+                $x['role'] = $this->roleOf(['user_id' => 0, 'direct_role' => $x['direct_role'] ?? null, 'team_role' => $x['team_role'] ?? null]);
+            }
+        }
+        uasort($people, static fn($a, $b) => [self::ROLES[$b['role']], $a['name']] <=> [self::ROLES[$a['role']], $b['name']]);
+        return array_values($people);
+    }
+
+    /** Partilha avulsa: dá (ou muda) o papel de uma conta neste projeto. Gestor ou acima. */
+    public function shareProject(int $projectId, string $email, string $role): void
+    {
+        $p = $this->project($projectId, 'gestor');
+        if (!isset(self::ROLES[$role]) || $role === 'dono') {
+            throw new UserError('Papel inválido.');
+        }
+        $u = $this->db->one('SELECT id, active FROM users WHERE email = ?', [mb_strtolower(trim($email))]);
+        if (!$u || !(int) $u['active']) {
+            throw new UserError('Não existe nenhuma conta ativa com esse email.');
+        }
+        if ((int) $u['id'] === (int) $p['user_id']) {
+            throw new UserError('Essa conta é a dona do projeto.');
+        }
+        $this->db->run(
+            'INSERT INTO project_members (project_id, user_id, role, added_by) VALUES (?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE role = VALUES(role)',
+            [$projectId, (int) $u['id'], $role, $this->userId]
+        );
+        $this->app->audit($this->userId, $projectId, 'project_shared', ['user_id' => (int) $u['id'], 'role' => $role]);
+    }
+
+    /** Retira a partilha avulsa (gestor, ou o próprio membro a sair). O acesso pela equipa mantém-se. */
+    public function unshareProject(int $projectId, int $userId): void
+    {
+        $this->project($projectId, $userId === $this->userId ? 'leitor' : 'gestor');
+        $this->db->run('DELETE FROM project_members WHERE project_id = ? AND user_id = ?', [$projectId, $userId]);
+        $this->app->audit($this->userId, $projectId, 'project_unshared', ['user_id' => $userId]);
+    }
+
+    /** Põe um projeto meu numa equipa de que sou dono, ou tira-o (null). Só o dono. */
+    public function setProjectTeam(int $projectId, ?int $teamId): void
+    {
+        $p = $this->project($projectId, 'dono');
+        if ($teamId !== null) {
+            $t = $this->db->one('SELECT id FROM teams WHERE id = ? AND owner_id = ?', [$teamId, (int) $p['user_id']]);
+            if (!$t) {
+                throw new UserError('Só pode pôr o projeto numa equipa de que é dono.');
+            }
+        }
+        $this->db->run('UPDATE projects SET team_id = ? WHERE id = ?', [$teamId, $projectId]);
+        $this->app->audit($this->userId, $projectId, 'project_team', ['team_id' => $teamId]);
+    }
+
+    // ==================================================================
     // Conversas
     // ==================================================================
+    /** As minhas conversas + as que outros membros partilharam com o projeto ('mine', 'author'). */
     public function conversations(int $projectId): array
     {
         $this->project($projectId);
-        return $this->db->all(
-            'SELECT id, title, scope, created_at, updated_at FROM conversations
-             WHERE project_id = ? AND user_id = ? ORDER BY updated_at DESC',
+        $rows = $this->db->all(
+            'SELECT c.id, c.user_id, c.title, c.scope, c.shared, c.created_at, c.updated_at, u.name AS author
+             FROM conversations c JOIN users u ON u.id = c.user_id
+             WHERE c.project_id = ? AND (c.user_id = ? OR c.shared = 1) ORDER BY c.updated_at DESC',
             [$projectId, $this->userId]
         );
+        foreach ($rows as &$r) {
+            $r['mine'] = (int) $r['user_id'] === $this->userId;
+        }
+        return $rows;
     }
 
-    public function conversation(int $conversationId): array
+    /**
+     * Conversa visível ao utilizador: a sua, ou partilhada num projeto a que tem acesso.
+     * $write: só o autor pode continuar, partilhar ou apagar.
+     */
+    public function conversation(int $conversationId, bool $write = false): array
     {
         $c = $this->db->one(
-            'SELECT c.* FROM conversations c JOIN projects p ON p.id = c.project_id
-             WHERE c.id = ? AND c.user_id = ? AND p.user_id = ?',
-            [$conversationId, $this->userId, $this->userId]
+            'SELECT c.*, u.name AS author FROM conversations c JOIN users u ON u.id = c.user_id WHERE c.id = ?',
+            [$conversationId]
         );
-        if (!$c) {
+        $mine = $c && (int) $c['user_id'] === $this->userId;
+        if (!$c || (!$mine && ($write || !(int) $c['shared']))) {
             throw new NotFound('Conversa');
         }
+        try {
+            $this->project((int) $c['project_id']);
+        } catch (NotFound $e) {
+            throw new NotFound('Conversa');
+        }
+        $c['mine'] = $mine;
         return $c;
     }
 
-    /** Mensagens com os valores reais repostos (para mostrar ao dono). */
+    public function shareConversation(int $conversationId, bool $shared): void
+    {
+        $c = $this->conversation($conversationId, true);
+        $this->db->run('UPDATE conversations SET shared = ? WHERE id = ?', [(int) $shared, $conversationId]);
+        $this->app->audit($this->userId, (int) $c['project_id'], $shared ? 'conversation_shared' : 'conversation_unshared',
+            ['conversation_id' => $conversationId]);
+    }
+
+    /** Mensagens com os valores reais repostos (para mostrar a quem tem acesso à conversa). */
     public function messages(int $conversationId): array
     {
         $c = $this->conversation($conversationId);
@@ -555,7 +760,7 @@ final class Workspace
 
     public function deleteConversation(int $conversationId): void
     {
-        $this->conversation($conversationId);
+        $this->conversation($conversationId, true);
         $this->db->run('DELETE FROM conversations WHERE id = ? AND user_id = ?', [$conversationId, $this->userId]);
     }
 

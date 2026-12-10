@@ -35,6 +35,34 @@ interface-ai/
     └── rotate/                    teste da rotação da chave-mestra
 ```
 
+## Alterações na v2.2.0
+
+Equipas, projetos partilhados e nova disposição da interface.
+
+**Equipas e partilha**
+- **Equipas** (barra lateral): quem cria uma equipa é o dono. Os membros têm um papel que vale em todos os projetos da equipa.
+- **Partilha avulsa**: no projeto, **Acesso** permite dar acesso a uma conta, com papel, sem ser por equipa. Quem tem acesso pelas duas vias fica com o papel mais alto.
+- **Papéis**:
+  - **Leitor**: vê os documentos e os valores reais, pergunta, exporta e descarrega o original.
+  - **Editor**: o mesmo que o leitor, e ainda carrega, revê, apaga e reprocessa documentos, cria pastas e gere as regras do projeto.
+  - **Gestor**: o mesmo que o editor, e ainda muda as definições do projeto e gere quem tem acesso. Numa equipa, o gestor também cria projetos e gere membros, mas só o dono nomeia gestores.
+  - **Dono**: tudo, mais apagar o projeto e mudá-lo de ou para uma equipa.
+- **Consumo**: quem pergunta paga, com a sua chave ou com a chave da plataforma, se a tiver autorizada. O limite mensal aplicado é o de quem pergunta.
+- **Conversas**: são privadas. O autor pode **partilhá-la com o projeto**; os outros membros leem-na (com os valores reais), mas não a continuam nem a apagam.
+- **Dados e cifra**:
+  - Os projetos de uma equipa pertencem ao dono da equipa. A chave, os ficheiros e as regras ficam ligados a ele, por isso sair ou apagar a conta de um membro não apaga nada.
+  - Apagar a equipa devolve os projetos ao dono, como projetos pessoais.
+  - As regras de um projeto e as regras gerais do dono aplicam-se a todos os membros, para que o mesmo valor dê sempre o mesmo marcador.
+- Sem acesso, um projeto, documento ou conversa de outra pessoa dá o mesmo erro que um inexistente. Uma ação acima do papel dá 403 com a explicação.
+- Na linha de comandos: `project:share`, `team:add`, `team:member` e `project:add --team=<id>`.
+
+**Interface**
+- **Conta e consumo**, **Acesso e segurança** e **Regras de mascaramento** saíram da barra lateral para o menu da conta, no canto superior direito, que tem também **Sair**. A chave da API, a verificação em dois passos e a palavra-passe passaram para a página nova **Acesso e segurança**.
+- As listas de projetos, equipas e regras ocupam a largura toda. O novo projeto tem página própria (botão «Novo projeto») e a nova regra é um formulário numa linha, por cima da lista.
+
+**Base de dados**
+- Migração 2.2.0 (aplicada pelo atualizador): tabelas `teams`, `team_members` e `project_members`, e colunas `projects.team_id` e `conversations.shared`.
+
 ## Alterações na v2.1.0
 
 Exportação do documento mascarado.
@@ -610,6 +638,7 @@ Funcionalidades da v1.7.0 no browser (17 verificações): resposta em streaming 
 ```bash
 FAKE_LOG=/tmp/anthropic.log BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/ui/ui_v17_test.py
 BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/ui/ui_v21_test.py
+BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/ui/ui_v22_test.py
 ```
 
 O teste de ponta a ponta tem agora 49 verificações, incluindo os limites (recusa, cache local, chave da plataforma, sem conversas vazias).

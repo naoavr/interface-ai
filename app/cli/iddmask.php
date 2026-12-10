@@ -16,8 +16,11 @@
  *   php iddmask.php user:delete <email> --yes        apaga a conta e TODOS os dados dela
  *
  * Comandos de teste, sempre dentro da área do utilizador indicado:
- *   php iddmask.php project:add <email> <nome>
+ *   php iddmask.php project:add <email> <nome> [--team=<id>]
  *   php iddmask.php project:list <email>
+ *   php iddmask.php project:share <email> <projeto> <email-membro> leitor|editor|gestor   (--remove para retirar)
+ *   php iddmask.php team:add <email> <nome>
+ *   php iddmask.php team:member <email> <equipa> <email-membro> leitor|editor|gestor     (--remove para retirar)
  *   php iddmask.php project:reprocess <email> <projeto> [--no-review]   reaplica tipos/regras aos documentos existentes
  *   php iddmask.php doc:add <email> <projeto> <ficheiro|pasta> [--folder=A/B]
  *   php iddmask.php doc:list <email> <projeto>
@@ -306,14 +309,44 @@ try {
                 'review_required' => !isset($flags['no-review']),
                 'instructions' => is_string($flags['instructions'] ?? null) ? $flags['instructions'] : null,
                 'default_model' => is_string($flags['model'] ?? null) ? $flags['model'] : null,
+                'team_id' => is_string($flags['team'] ?? null) ? (int) $flags['team'] : null,
             ]);
             out("Projeto criado (id {$id}).");
+            break;
+
+        case 'project:share':
+            need($pos, 3, 'project:share <email> <projeto> <email-membro> [leitor|editor|gestor] [--remove]');
+            $ws = $app->workspace(userId($app, $pos[0]));
+            if (isset($flags['remove'])) {
+                $ws->unshareProject((int) $pos[1], userId($app, $pos[2]));
+                out('Partilha retirada.');
+            } else {
+                $ws->shareProject((int) $pos[1], $pos[2], $pos[3] ?? 'leitor');
+                out('Projeto partilhado.');
+            }
+            break;
+
+        case 'team:add':
+            need($pos, 2, 'team:add <email> <nome>');
+            out('Equipa criada (id ' . $app->workspace(userId($app, $pos[0]))->teams()->create($pos[1]) . ').');
+            break;
+
+        case 'team:member':
+            need($pos, 3, 'team:member <email> <equipa> <email-membro> [leitor|editor|gestor] [--remove]');
+            $teams = $app->workspace(userId($app, $pos[0]))->teams();
+            if (isset($flags['remove'])) {
+                $teams->removeMember((int) $pos[1], userId($app, $pos[2]));
+                out('Membro retirado.');
+            } else {
+                $teams->setMember((int) $pos[1], $pos[2], $pos[3] ?? 'editor');
+                out('Membro guardado.');
+            }
             break;
 
         case 'project:list':
             need($pos, 1, 'project:list <email>');
             foreach ($app->workspace(userId($app, $pos[0]))->projects() as $p) {
-                out(sprintf('%-4d %-40s %d documentos', $p['id'], $p['name'], $p['documents']));
+                out(sprintf('%-4d %-40s %-7s %d documentos', $p['id'], $p['name'], $p['role'], $p['documents']));
             }
             break;
 

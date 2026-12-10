@@ -1,5 +1,5 @@
 <?php
-/** IDDMask v1.8.0 — conversa com a IA sobre os documentos do projeto */
+/** IDDMask v2.2.0 — conversa com a IA sobre os documentos do projeto (privada; o autor pode partilhá-la, só leitura) */
 defined('IDDMASK') || exit;
 use IDDMask\Web\View as V;
 $pid = (int) $project['id'];
@@ -20,18 +20,29 @@ $lastAsst = null;
 foreach ($messages as $m) {
     if ($m['role'] === 'user') { $lastUser = $m; } else { $lastAsst = $m; }
 }
+$mineConv = !$conv || !empty($conv['mine']);
+$myConvs = array_values(array_filter($conversations, static fn($c) => $c['mine']));
+$sharedConvs = array_values(array_filter($conversations, static fn($c) => !$c['mine']));
 $modeLabel = ['full' => 'documentos inteiros (em cache)', 'search' => 'excertos pesquisados', 'none' => 'sem documentos'];
 ?>
 <div class="chatwrap">
   <aside class="convs">
     <a class="btn primary mb6" href="/p/<?= $pid ?>/chat">+ Nova conversa</a>
-    <div class="convs-l">Conversas de <a href="/p/<?= $pid ?>"><?= V::e($project['name']) ?></a></div>
-    <?php if (!$conversations): ?><p class="muted small">Ainda sem conversas.</p><?php endif; ?>
-    <?php foreach ($conversations as $c): ?>
+    <div class="convs-l">As suas conversas em <a href="/p/<?= $pid ?>"><?= V::e($project['name']) ?></a></div>
+    <?php if (!$myConvs): ?><p class="muted small">Ainda sem conversas.</p><?php endif; ?>
+    <?php foreach ($myConvs as $c): ?>
       <a class="c <?= (int) $c['id'] === $cid ? 'on' : '' ?>" href="/p/<?= $pid ?>/chat?c=<?= (int) $c['id'] ?>">
-        <b><?= V::e($c['title_real'] ?: 'Conversa') ?></b><small><?= V::date($c['updated_at']) ?></small>
+        <b><?= V::e($c['title_real'] ?: 'Conversa') ?></b><small><?= V::date($c['updated_at']) ?><?= (int) $c['shared'] ? ' · partilhada' : '' ?></small>
       </a>
     <?php endforeach; ?>
+    <?php if ($sharedConvs): ?>
+      <div class="convs-l">Partilhadas por outros membros</div>
+      <?php foreach ($sharedConvs as $c): ?>
+        <a class="c <?= (int) $c['id'] === $cid ? 'on' : '' ?>" href="/p/<?= $pid ?>/chat?c=<?= (int) $c['id'] ?>">
+          <b><?= V::e($c['title_real'] ?: 'Conversa') ?></b><small><?= V::e($c['author']) ?> · <?= V::date($c['updated_at']) ?></small>
+        </a>
+      <?php endforeach; ?>
+    <?php endif; ?>
   </aside>
 
   <main class="chat">
@@ -40,9 +51,17 @@ $modeLabel = ['full' => 'documentos inteiros (em cache)', 'search' => 'excertos 
       <div class="actions small">
         <?php if ($conv): ?>
           <span class="pill grey" title="<?= V::e($selNames) ?>">Âmbito: <?= V::e($scopeLabel) ?></span>
+          <?php if ($mineConv): ?>
+          <form class="inline" method="post" action="/c/<?= $cid ?>/share">
+            <input type="hidden" name="_csrf" value="<?= V::e($csrf) ?>"><input type="hidden" name="shared" value="<?= (int) $conv['shared'] ? '0' : '1' ?>">
+            <button class="btn sm" type="submit" title="<?= (int) $conv['shared'] ? 'Volta a ser visível só para si' : 'Quem tem acesso ao projeto passa a poder lê-la (sem a continuar)' ?>"><?= (int) $conv['shared'] ? 'Deixar de partilhar' : 'Partilhar com o projeto' ?></button>
+          </form>
           <form class="inline js-confirm" data-confirm="Apagar esta conversa?" method="post" action="/c/<?= $cid ?>/delete">
             <input type="hidden" name="_csrf" value="<?= V::e($csrf) ?>"><button class="btn sm danger" type="submit">Apagar</button>
           </form>
+          <?php else: ?>
+          <span class="pill info">Conversa de <?= V::e($conv['author']) ?> · só leitura</span>
+          <?php endif; ?>
         <?php endif; ?>
       </div>
     </div>
@@ -82,6 +101,7 @@ $modeLabel = ['full' => 'documentos inteiros (em cache)', 'search' => 'excertos 
       <?php endforeach; ?>
     </div>
 
+    <?php if ($mineConv): ?>
     <div class="composer">
       <form class="js-ask" method="post" action="/p/<?= $pid ?>/ask" data-pid="<?= $pid ?>">
         <input type="hidden" name="_csrf" value="<?= V::e($csrf) ?>">
@@ -102,6 +122,9 @@ $modeLabel = ['full' => 'documentos inteiros (em cache)', 'search' => 'excertos 
       </form>
       <p class="muted small js-ask-err" role="alert"></p>
     </div>
+    <?php else: ?>
+    <div class="composer"><p class="muted small">Esta conversa foi partilhada por <?= V::e($conv['author']) ?> e só pode ser lida. <a href="/p/<?= $pid ?>/chat">Comece uma conversa sua</a> para fazer perguntas.</p></div>
+    <?php endif; ?>
   </main>
 
   <aside class="sent">

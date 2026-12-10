@@ -61,11 +61,13 @@ TXT;
 
     private function batch(int $batchId): array
     {
-        $b = $this->db->one(
-            'SELECT b.* FROM batches b JOIN projects p ON p.id = b.project_id WHERE b.id = ? AND p.user_id = ?',
-            [$batchId, $this->ws->userId]
-        );
+        $b = $this->db->one('SELECT b.* FROM batches b WHERE b.id = ?', [$batchId]);
         if (!$b) {
+            throw new NotFound('Lote');
+        }
+        try {
+            $b['role'] = $this->ws->project((int) $b['project_id'])['role'];
+        } catch (NotFound $e) {
             throw new NotFound('Lote');
         }
         return $b;
@@ -74,7 +76,7 @@ TXT;
     /** Envia um lote com todos os documentos prontos do âmbito. */
     public function start(int $projectId, ?int $folderId, bool $recursive, ?string $model = null, bool $onlyMissing = false): int
     {
-        $project = $this->ws->project($projectId);
+        $project = $this->ws->project($projectId, 'editor');
         $model = $model ?: (string) $project['batch_model'];
         if (!preg_match('/^[a-z0-9._-]{3,64}$/', $model)) {
             throw new UserError('Modelo inválido.');
@@ -194,6 +196,9 @@ TXT;
     public function cancel(int $batchId): void
     {
         $b = $this->batch($batchId);
+        if ((int) $b['created_by'] !== $this->ws->userId && !Workspace::can($b['role'], 'gestor')) {
+            throw new UserError('Só quem enviou o lote (ou um gestor do projeto) o pode cancelar.');
+        }
         if (!in_array($b['status'], ['submitted', 'in_progress'], true)) {
             throw new UserError('Este lote já não está em curso.');
         }
