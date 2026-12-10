@@ -46,6 +46,55 @@ use IDDMask\Web\View as V;
       </div>
     </div>
 
+    <div class="setrow" id="api">
+      <div>
+        <h2>Acesso pela API</h2>
+        <p class="setrow-d">Para usar o IDDMask a partir de outros programas (n8n, scripts, aplicações internas) com qualquer biblioteca compatível com OpenAI. Cada mensagem é mascarada com os marcadores e as regras do projeto escolhido antes de sair do servidor, e a resposta volta com os valores reais. Os documentos do projeto não entram nos pedidos. O consumo conta como seu.</p>
+      </div>
+      <div>
+        <?php if ($newToken): ?>
+          <div class="flash ok newtoken">
+            <b>Chave de acesso nova (copie-a agora, não volta a ser mostrada):</b>
+            <code class="mono js-select"><?= V::e($newToken) ?></code>
+          </div>
+        <?php endif; ?>
+        <dl class="apiinfo">
+          <dt>Endereço base</dt><dd class="mono"><?= $apiBase !== '/v1' ? V::e($apiBase) : 'https://&lt;endereço do IDDMask&gt;/v1' ?></dd>
+          <dt>Pedidos</dt><dd class="mono">POST /chat/completions · GET /models</dd>
+        </dl>
+        <form class="formbar c2 apiform" method="post" action="/account/api-tokens">
+          <input type="hidden" name="_csrf" value="<?= V::e($csrf) ?>">
+          <div class="field"><label for="tok_name">Nome</label><input type="text" id="tok_name" name="name" maxlength="120" placeholder="Ex.: n8n faturas" required></div>
+          <div class="field">
+            <label for="tok_project">Projeto</label>
+            <select id="tok_project" name="project_id" required>
+              <?php foreach ($apiProjects as $ap): ?><option value="<?= (int) $ap['id'] ?>"><?= V::e($ap['name']) ?></option><?php endforeach; ?>
+            </select>
+          </div>
+          <div class="actions"><button class="btn" type="submit"<?= $apiProjects ? '' : ' disabled' ?>>Criar chave de acesso</button></div>
+        </form>
+        <?php if ($apiTokens): ?>
+        <div class="tbl-wrap">
+          <table class="tbl">
+            <thead><tr><th>Nome</th><th>Chave</th><th>Projeto</th><th>Último uso</th><th class="act"></th></tr></thead>
+            <tbody>
+            <?php foreach ($apiTokens as $t): ?>
+              <tr>
+                <td class="name"><?= V::e($t['name']) ?></td>
+                <td class="mono small"><?= V::e($t['prefix']) ?>…</td>
+                <td><?= V::e($t['project_name']) ?></td>
+                <td><?= $t['last_used_at'] ? V::date($t['last_used_at']) : '<span class="muted">nunca</span>' ?></td>
+                <td class="act"><form class="inline js-confirm" data-confirm="Revogar a chave «<?= V::e($t['name']) ?>»? Os programas que a usam deixam de funcionar." method="post" action="/account/api-tokens/<?= (int) $t['id'] ?>/delete">
+                  <input type="hidden" name="_csrf" value="<?= V::e($csrf) ?>"><button class="btn sm danger" type="submit">Revogar</button></form></td>
+              </tr>
+            <?php endforeach; ?>
+            </tbody>
+          </table>
+        </div>
+        <?php endif; ?>
+      </div>
+    </div>
+
     <div class="setrow">
       <div>
         <h2>Verificação em dois passos <?= $user['totp_enabled_at'] ? '<span class="pill ok">Ativa</span>' : '<span class="pill warn">Desligada</span>' ?></h2>

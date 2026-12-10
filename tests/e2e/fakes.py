@@ -124,7 +124,7 @@ class Anthropic(Base):
         rawt = raw.decode()
         if "LENTO" in rawt:
             __import__("time").sleep(25)
-        sys_txt = "".join(b["text"] for b in body["system"])
+        sys_txt = "".join(b["text"] for b in body.get("system", []))
         if sys_txt.startswith("Resume a conversa"):
             ans = "Resumo de teste: falou-se de " + ", ".join(sorted(set(TOKEN_RE.findall(rawt)))[:4]) + "."
         else:

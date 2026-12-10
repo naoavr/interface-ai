@@ -864,6 +864,10 @@ final class Pages
         Http::render($this->app, 'account_security', [
             'title' => 'Acesso e segurança', 'user' => $this->app->users()->get($ws->userId),
             'keys' => $this->app->users()->keys($ws->userId), 'platformKeys' => $platform,
+            'apiTokens' => (new \IDDMask\ApiTokens($this->app))->list($ws->userId),
+            'apiProjects' => $ws->projects(),
+            'newToken' => self::takeNewToken(),
+            'apiBase' => rtrim(Http::baseUrl($this->app), '/') . '/v1',
             'codesLeft' => $this->app->users()->recoveryCodesLeft($ws->userId),
             'platformAvailable' => $this->app->config->str('anthropic', 'platform_key') !== '',
         ]);
@@ -932,6 +936,32 @@ final class Pages
             $users->disableTotp($ws->userId);
             return 'Verificação em dois passos desativada.';
         }, '/account/security');
+    }
+
+    /** A chave de acesso nova só é mostrada uma vez (na página a seguir à criação). */
+    private static function takeNewToken(): ?string
+    {
+        $t = $_SESSION['new_api_token'] ?? null;
+        unset($_SESSION['new_api_token']);
+        return is_string($t) ? $t : null;
+    }
+
+    public function apiTokenCreate(): void
+    {
+        $ws = $this->ws();
+        $this->action(function () use ($ws) {
+            $_SESSION['new_api_token'] = (new \IDDMask\ApiTokens($this->app))->create($ws, Http::int('project_id'), Http::str('name'));
+            return 'Chave de acesso criada. Copie-a agora: não volta a ser mostrada.';
+        }, '/account/security#api');
+    }
+
+    public function apiTokenDelete(int $id): void
+    {
+        $ws = $this->ws();
+        $this->action(function () use ($ws, $id) {
+            (new \IDDMask\ApiTokens($this->app))->revoke($ws->userId, $id);
+            return 'Chave de acesso revogada.';
+        }, '/account/security#api');
     }
 
     public function accountKey(): void

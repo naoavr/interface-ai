@@ -507,3 +507,10 @@ body.rail .navproject-sub { display: none; }
 .tbl.prices td:first-child input { width: 190px; }
 .tbl.prices td.small { white-space: normal; min-width: 0; }
 .tbl.prices th, .tbl.prices td { padding-left: 10px; padding-right: 10px; }
+/* v2.4.0 — acesso pela API */
+.newtoken { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+.newtoken code { font-size: 14px; padding: 8px 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; word-break: break-all; user-select: all; }
+.apiinfo { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; margin: 0 0 12px; font-size: 13.5px; }
+.apiinfo dt { color: var(--muted); }
+.apiinfo dd { margin: 0; }
+.apiform { padding: 0 0 12px; }

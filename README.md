@@ -35,6 +35,29 @@ interface-ai/
     └── rotate/                    teste da rotação da chave-mestra
 ```
 
+## Alterações na v2.4.0
+
+Modo API compatível com OpenAI: outros programas (n8n, scripts, aplicações internas) podem usar o IDDMask como gateway, com qualquer biblioteca compatível com OpenAI.
+
+- **Pedidos**:
+  - `GET /v1/models`: os modelos de Modelos e preços, mais `auto`;
+  - `POST /v1/chat/completions`: com `messages`, `model`, `stream`, `stream_options.include_usage` e `max_tokens` (ou `max_completion_tokens`).
+- **Chaves de acesso** (`idm_…`): criam-se em **Acesso e segurança › Acesso pela API**, cada uma ligada a uma pessoa e a um projeto.
+  - A chave só é mostrada uma vez; o servidor guarda apenas a impressão digital (SHA-256).
+  - Fica registado o último uso, e a chave pode ser revogada.
+  - O acesso ao projeto volta a ser verificado em cada pedido: quem perde o acesso recebe 403.
+- **Mascaramento**: cada mensagem é mascarada com os marcadores e as regras do projeto antes de sair do servidor, e a resposta volta com os valores reais, também em streaming.
+  - Só é aceite texto. Imagens e ficheiros são recusados, porque não passariam pelo mascaramento.
+  - Os documentos do projeto **não** entram nos pedidos: o modo API é só a camada de mascaramento à frente do modelo.
+- **Consumo**: conta como da pessoa dona da chave de acesso. Usa a chave dela do fornecedor do modelo (ou a da plataforma, se autorizada) e respeita o seu limite de gasto. Fica registado como `api` no consumo, com `api_request` na auditoria.
+- **Exemplo** com a biblioteca Python `openai`:
+  ```python
+  from openai import OpenAI
+  cl = OpenAI(base_url="https://<endereço do IDDMask>/v1", api_key="idm_…")
+  cl.chat.completions.create(model="auto", messages=[{"role": "user", "content": "…"}])
+  ```
+- Migração 2.4.0: tabela `api_tokens` e tipo `api` no consumo.
+
 ## Alterações na v2.3.0
 
 Vários fornecedores de IA: **Anthropic**, **OpenAI**, **Google Gemini**, **Mistral** e **servidor local** compatível com OpenAI (Ollama, vLLM, LM Studio).
@@ -673,6 +696,8 @@ Funcionalidades da v1.7.0 no browser (17 verificações): resposta em streaming 
 FAKE_LOG=/tmp/anthropic.log BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/ui/ui_v17_test.py
 BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/ui/ui_v21_test.py
 BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/ui/ui_v22_test.py
+BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/ui/ui_v24_test.py
+FAKE_LOG=/tmp/anthropic.log BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/api/api_test.py   # modo API (HTTP direto e biblioteca openai, se instalada)
 FAKE_LOG=/tmp/anthropic.log BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/ui/ui_v23_test.py   # precisa de [openai] e [local] a apontar para http://127.0.0.1:9912/v1
 ```
 

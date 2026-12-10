@@ -1,6 +1,6 @@
 <?php
 /**
- * IDDMask v1.7.0 — ponto de entrada web (raiz do projeto)
+ * IDDMask v2.4.0 — ponto de entrada web (raiz do projeto)
  * O nginx encaminha para aqui tudo o que não é ficheiro de /assets.
  */
 declare(strict_types=1);
@@ -24,10 +24,17 @@ try {
     exit;
 }
 
+$method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+
+// v2.4.0: modo API compatível com OpenAI (chave de acesso, sem sessão nem cookies)
+$apiPath = rtrim(parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/', '/');
+if (str_starts_with($apiPath, '/v1/')) {
+    (new \IDDMask\Web\Api($app))->handle($method, $apiPath);
+    exit;
+}
+
 Http::startSession($app);
 $pages = new Pages($app);
-
-$method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 $path = rtrim(parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/', '/') ?: '/';
 
 $routes = [
@@ -76,6 +83,8 @@ $routes = [
     ['GET',  '#^/d/(\d+)/export$#',           fn($id) => $pages->docExport((int) $id)],
     ['GET',  '#^/account$#',                  fn() => $pages->account()],
     ['GET',  '#^/account/security$#',         fn() => $pages->accountSecurity()],
+    ['POST', '#^/account/api-tokens$#',       fn() => $pages->apiTokenCreate()],
+    ['POST', '#^/account/api-tokens/(\d+)/delete$#', fn($id) => $pages->apiTokenDelete((int) $id)],
     ['POST', '#^/account/key$#',              fn() => $pages->accountKey()],
     ['POST', '#^/account/password$#',         fn() => $pages->accountPassword()],
     ['GET',  '#^/rules$#',                    fn() => $pages->rules()],
