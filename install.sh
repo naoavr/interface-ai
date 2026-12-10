@@ -13,6 +13,8 @@
 #   sudo ./install.sh --skip-tests     não corre os testes finais
 #   sudo ./install.sh --web-listen 127.0.0.1:8080   onde o nginx escuta (omissão: 127.0.0.1:8080)
 #   sudo ./install.sh --trust-proxy 10.0.0.9        IP do cloudflared, se correr noutra máquina
+#                                                   (o nginx passa a escutar em todos os IPs e só aceita esse IP)
+#   sudo ./install.sh --web-allow 10.0.1.0/24       acesso direto extra (IP ou rede), além do túnel
 #   sudo ./install.sh --cloudflare-token <token>    instala o cloudflared com o token do túnel
 #   sudo ./install.sh --strict          termina com erro se algum teste final falhar (usado nas atualizações)
 #
@@ -21,7 +23,7 @@
 # =====================================================================
 set -euo pipefail
 
-IDD_VERSION="1.6.1"
+IDD_VERSION="1.7.0"
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 APP_USER="iddmask"
@@ -49,6 +51,7 @@ BIND=""
 RUN_TESTS=1
 WEB_LISTEN="127.0.0.1:8080"
 TRUST_PROXY=()
+WEB_ALLOW=()
 CF_TOKEN=""
 STRICT=0
 SAVE_ARGS=""
@@ -73,6 +76,8 @@ while [ $# -gt 0 ]; do
     --web-listen=*) WEB_LISTEN="${1#--web-listen=}"; SAVE_ARGS="${SAVE_ARGS} --web-listen=${WEB_LISTEN}" ;;
     --trust-proxy) shift; [ -n "${1:-}" ] || die "--trust-proxy precisa de um IP"; TRUST_PROXY+=("$1"); SAVE_ARGS="${SAVE_ARGS} --trust-proxy=$1" ;;
     --trust-proxy=*) TRUST_PROXY+=("${1#--trust-proxy=}"); SAVE_ARGS="${SAVE_ARGS} --trust-proxy=${1#--trust-proxy=}" ;;
+    --web-allow) shift; [ -n "${1:-}" ] || die "--web-allow precisa de um IP ou rede"; WEB_ALLOW+=("$1"); SAVE_ARGS="${SAVE_ARGS} --web-allow=$1" ;;
+    --web-allow=*) WEB_ALLOW+=("${1#--web-allow=}"); SAVE_ARGS="${SAVE_ARGS} --web-allow=${1#--web-allow=}" ;;
     --cloudflare-token) shift; CF_TOKEN="${1:-}"; [ -n "$CF_TOKEN" ] || die "--cloudflare-token precisa do token" ;;
     --cloudflare-token=*) CF_TOKEN="${1#--cloudflare-token=}" ;;
     -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
@@ -438,19 +443,41 @@ systemctl enable "php${PHPV}-fpm" >/dev/null 2>&1 || true
 systemctl restart "php${PHPV}-fpm"
 c_ok "PHP-FPM ${PHPV} (pool iddmask)"
 
+# v1.7.0: com o cloudflared noutra máquina, o nginx escuta em todos os IPs (0.0.0.0) em vez de um IP
+# fixo: se o IP do contentor/VM mudar (DHCP), o nginx continua a arrancar. Quem pode entrar é decidido
+# pelo IP de origem (geo abaixo): o próprio servidor, o cloudflared (--trust-proxy) e --web-allow.
+WEB_PORT="${WEB_LISTEN##*:}"
+WEB_HOST="${WEB_LISTEN%:*}"
+if [ "${#TRUST_PROXY[@]}" -gt 0 ] || [ "${#WEB_ALLOW[@]}" -gt 0 ]; then
+  case "$WEB_HOST" in
+    127.0.0.1|localhost|0.0.0.0) ;;
+    *) c_info "nginx: ${WEB_LISTEN} -> 0.0.0.0:${WEB_PORT} (não depende do IP; só aceita o túnel e --web-allow)"
+       WEB_LISTEN="0.0.0.0:${WEB_PORT}" ;;
+  esac
+fi
 REAL_IPS=""
+ALLOW_FROM=""
 for ip in "${TRUST_PROXY[@]}"; do
   REAL_IPS="${REAL_IPS}    set_real_ip_from ${ip};\n"
+  ALLOW_FROM="${ALLOW_FROM}    ${ip} 1;\n"
+done
+for ip in "${WEB_ALLOW[@]}"; do
+  ALLOW_FROM="${ALLOW_FROM}    ${ip} 1;\n"
 done
 sed -e "s|__LISTEN__|${WEB_LISTEN}|" -e "s|__BODY_MB__|$((MAX_MB + 10))|" -e "s|__REAL_IP_FROM__|${REAL_IPS}|" \
+    -e "s|__ALLOW_FROM__|${ALLOW_FROM}|" \
   "${SRC_DIR}/config/nginx-iddmask.conf" > /etc/nginx/sites-available/iddmask
 ln -sf /etc/nginx/sites-available/iddmask /etc/nginx/sites-enabled/iddmask
 nginx -t >/dev/null 2>&1 || { nginx -t; die "Configuração nginx inválida."; }
 systemctl enable nginx >/dev/null 2>&1 || true
 systemctl reload nginx 2>/dev/null || systemctl restart nginx
 WEB_URL="http://${WEB_LISTEN}"
-[ "${WEB_LISTEN%%:*}" = "0.0.0.0" ] && WEB_URL="http://127.0.0.1:${WEB_LISTEN##*:}"
-c_ok "nginx a servir a interface em ${WEB_URL}"
+TUNNEL_URL="$WEB_URL"
+if [ "${WEB_LISTEN%%:*}" = "0.0.0.0" ]; then
+  WEB_URL="http://127.0.0.1:${WEB_LISTEN##*:}"
+  TUNNEL_URL="http://$(hostname -I 2>/dev/null | awk '{print $1}'):${WEB_LISTEN##*:}"
+fi
+c_ok "nginx a servir a interface em ${TUNNEL_URL}"
 
 if [ -n "$CF_TOKEN" ]; then
   if ! command -v cloudflared >/dev/null 2>&1; then
@@ -596,7 +623,7 @@ cat <<EOF
 
   Serviço NLP:      ${URL}   (systemctl status iddmask-nlp)
   Aplicação:        ${APP_WEB}
-  Interface web:    ${WEB_URL}   (aceder pelo túnel Cloudflare)
+  Interface web:    ${TUNNEL_URL}   (aceder pelo túnel Cloudflare)
   Worker:           systemctl status iddmask-worker
   Configuração:     ${APP_INI}   (BD, chave-mestra, chave da plataforma)
                     ${NLP_ENV}
@@ -617,7 +644,7 @@ EOF
 if [ -z "$CF_TOKEN" ] && ! command -v cloudflared >/dev/null 2>&1; then
   c_info "Túnel Cloudflare: crie um túnel em Zero Trust > Networks > Tunnels e volte a correr"
   c_info "  sudo ./install.sh --cloudflare-token <token>"
-  c_info "  Public hostname do túnel -> Service: ${WEB_URL}"
+  c_info "  Public hostname do túnel -> Service: ${TUNNEL_URL}"
 fi
 
 if [ "${NEW_DEPLOY_KEY:-0}" -eq 1 ]; then

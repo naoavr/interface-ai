@@ -47,6 +47,9 @@ $modeLabel = ['full' => 'documentos inteiros (em cache)', 'search' => 'excertos 
       </div>
     </div>
 
+    <?php if (!empty($limitNote)): ?>
+      <div class="flash <?= $limitNote[0] === 'error' ? 'error' : 'warn' ?> js-limit"><?= V::e($limitNote[1]) ?></div>
+    <?php endif; ?>
     <div class="msgs js-msgs">
       <?php if (!$messages): ?>
         <div class="empty">

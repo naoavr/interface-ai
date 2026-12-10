@@ -526,12 +526,38 @@ final class Pages
             $selDocs = array_values(array_filter($selDocs, static fn($d) => $d['status'] === 'ready'));
         }
         Http::render($this->app, 'chat', [
+            'limitNote' => $this->limitNote($ws->userId),
             'selDocs' => $selDocs,
             'title' => 'Conversa · ' . $project['name'], 'project' => $project, 'projects' => $ws->projects(),
             'conversations' => $conversations, 'conv' => $conv, 'messages' => $messages,
             'folders' => $ws->folders($pid), 'scope' => $scope, 'lastUsage' => $lastUsage,
             'readyDocs' => (int) $this->app->db->value("SELECT COUNT(*) FROM documents WHERE project_id = ? AND status = 'ready'", [$pid]),
         ]);
+    }
+
+    /**
+     * Aviso de limite de gasto para a conversa: ['error'|'warn', texto] ou null.
+     * A chave da plataforma só conta para quem a usa (sem chave própria).
+     */
+    private function limitNote(int $uid): ?array
+    {
+        $s = $this->app->limits()->status($uid);
+        $u = $this->app->users()->get($uid);
+        $fmt = static fn(float $v) => number_format($v, 2, ',', ' ');
+        if ($s['blocked']) {
+            return ['error', "Atingiu o limite de gasto deste mês (US$ {$fmt($s['limit'])}). Só as respostas já em cache funcionam até ao início do próximo mês ou até o administrador aumentar o limite."];
+        }
+        $usesPlatform = !$u['has_own_key'] && (int) $u['allow_platform_key'];
+        if ($usesPlatform && $s['platform_blocked']) {
+            return ['error', 'A chave da plataforma atingiu o limite de gasto deste mês. Pode adicionar a sua própria chave em Conta e consumo.'];
+        }
+        if ($s['pct'] !== null && $s['pct'] >= $s['warn_pct']) {
+            return ['warn', "Já usou {$s['pct']}% do limite de gasto deste mês (US$ {$fmt($s['spent'])} de {$fmt($s['limit'])})."];
+        }
+        if ($usesPlatform && $s['platform_pct'] !== null && $s['platform_pct'] >= $s['warn_pct']) {
+            return ['warn', "A chave da plataforma já usou {$s['platform_pct']}% do limite deste mês."];
+        }
+        return null;
     }
 
     /** Lista de ids a partir de um array (docs[]=1&docs[]=2) ou de texto "1,2,3". Máximo 500. */
@@ -562,24 +588,38 @@ final class Pages
         set_time_limit(900);
         ignore_user_abort(true);
 
-        header('Content-Type: application/json; charset=utf-8');
-        header('Cache-Control: no-store');
+        // v1.7.0: o browser pede text/event-stream e recebe a resposta à medida que é escrita.
+        // Sem isso (scripts, testes antigos), mantém-se a resposta JSON única.
+        $sse = str_contains((string) ($_SERVER['HTTP_ACCEPT'] ?? ''), 'text/event-stream');
+        header($sse ? 'Content-Type: text/event-stream; charset=utf-8' : 'Content-Type: application/json; charset=utf-8');
+        header('Cache-Control: no-store, no-transform');
         header('X-Accel-Buffering: no');
         while (ob_get_level() > 0) {
             ob_end_flush();
         }
-        echo ' ';
+        $send = static function (string $event, array $data): void {
+            echo "event: {$event}\ndata: " . json_encode($data, JSON_UNESCAPED_UNICODE) . "\n\n";
+            flush();
+        };
+        echo $sse ? ": iddmask\n\n" : ' ';
         flush();
         $last = time();
-        $tick = static function () use (&$last) {
+        // a cada 10 s sem nada enviado: um comentário SSE (ou um espaço no JSON), para o túnel não cortar aos 100 s
+        $tick = static function () use (&$last, $sse) {
             if (time() - $last >= 10) {
-                echo ' ';
+                echo $sse ? ": ka\n\n" : ' ';
                 flush();
                 $last = time();
             }
         };
 
         $opt = ['tick' => $tick];
+        if ($sse) {
+            $opt['on_text'] = static function (string $t) use ($send, &$last) {
+                $send('delta', ['text' => $t]);
+                $last = time();
+            };
+        }
         if (Http::int('conversation_id')) {
             $opt['conversation_id'] = Http::int('conversation_id');
         } else {
@@ -594,7 +634,7 @@ final class Pages
         }
         try {
             $r = $ws->chat()->ask($pid, Http::str('question'), $opt);
-            echo json_encode([
+            $out = [
                 'conversation_id' => $r['conversation_id'],
                 'answer_html' => View::answer($r['answer']),
                 'answer_masked' => $r['answer_masked'],
@@ -605,12 +645,17 @@ final class Pages
                 'key_source' => $r['key_source'],
                 'usage' => $r['usage'],
                 'cost_usd' => $r['cost_usd'],
-            ], JSON_UNESCAPED_UNICODE);
+            ];
         } catch (UserError | NotFound $e) {
-            echo json_encode(['error' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
+            $out = ['error' => $e->getMessage()];
         } catch (\Throwable $e) {
             error_log('IDDMask ask: ' . $e->getMessage());
-            echo json_encode(['error' => 'Erro interno ao contactar a IA. Tente novamente.'], JSON_UNESCAPED_UNICODE);
+            $out = ['error' => 'Erro interno ao contactar a IA. Tente novamente.'];
+        }
+        if ($sse) {
+            $send(isset($out['error']) ? 'error' : 'done', $out);
+        } else {
+            echo json_encode($out, JSON_UNESCAPED_UNICODE);
         }
         exit;
     }
@@ -634,6 +679,7 @@ final class Pages
         $user = $this->app->users()->get($ws->userId);
         Http::render($this->app, 'account', [
             'title' => 'Conta', 'user' => $user, 'usage' => $ws->usage(),
+            'limits' => $this->app->limits()->status($ws->userId),
             'codesLeft' => $this->app->users()->recoveryCodesLeft($ws->userId),
             'platformAvailable' => $this->app->config->str('anthropic', 'platform_key') !== '',
             'projectNames' => array_column($ws->projects(true), 'name', 'id'),
@@ -771,8 +817,10 @@ final class Pages
     public function admin(): void
     {
         Http::requireAdmin($this->app);
+        $lim = $this->app->limits();
         Http::render($this->app, 'admin', [
             'title' => 'Administração', 'users' => $this->app->users()->list(),
+            'platformLimit' => $lim->platformLimit(), 'platformSpent' => $lim->platformSpent(), 'warnPct' => $lim->warnPct(),
             'platformAvailable' => $this->app->config->str('anthropic', 'platform_key') !== '',
         ]);
     }
@@ -897,6 +945,29 @@ final class Pages
         }, '/admin');
     }
 
+    /** Limite da chave da plataforma e percentagem do aviso. */
+    public function adminLimits(): void
+    {
+        Http::requireAdmin($this->app);
+        $this->action(function () {
+            $p = trim(str_replace(',', '.', Http::str('platform_limit')));
+            $w = Http::int('warn_pct');
+            if ($p !== '' && (!is_numeric($p) || (float) $p < 0)) {
+                throw new UserError('Limite da chave da plataforma inválido.');
+            }
+            if ($w < 1 || $w > 99) {
+                throw new UserError('O aviso tem de ser entre 1% e 99%.');
+            }
+            $db = $this->app->db;
+            $db->run('INSERT INTO settings (k, v) VALUES (?, ?) ON DUPLICATE KEY UPDATE v = VALUES(v)',
+                ['platform_monthly_limit_usd', $p === '' ? '' : (string) round((float) $p, 2)]);
+            $db->run('INSERT INTO settings (k, v) VALUES (?, ?) ON DUPLICATE KEY UPDATE v = VALUES(v)', ['limit_warn_pct', (string) $w]);
+            $db->run("DELETE FROM limit_notices WHERE scope = 'platform' AND period = ?", [gmdate('Y-m')]);
+            $this->app->audit(null, null, 'platform_limit_set', ['usd' => $p, 'warn_pct' => $w]);
+            return 'Limites guardados.';
+        }, '/admin');
+    }
+
     public function adminUserAction(int $uid, string $what): void
     {
         $me = Http::requireAdmin($this->app);
@@ -919,6 +990,13 @@ final class Pages
                         Http::login($uid);
                     }
                     return 'Palavra-passe redefinida. As sessões abertas dessa conta foram terminadas.';
+                case 'limit':
+                    $v = trim(str_replace(',', '.', Http::str('limit')));
+                    if ($v !== '' && !is_numeric($v)) {
+                        throw new UserError('Indique o limite em dólares (ex.: 25 ou 12.50), ou deixe vazio para sem limite.');
+                    }
+                    $users->setMonthlyLimit($uid, $v === '' ? null : (float) $v);
+                    return $v === '' ? 'Limite de gasto removido.' : 'Limite de gasto mensal definido.';
                 case 'totp':
                     $users->disableTotp($uid, $me['id']);
                     return 'Verificação em dois passos desligada para esta conta. O utilizador pode voltar a ativá-la.';

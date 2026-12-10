@@ -1,4 +1,4 @@
-/* IDDMask v1.6.0 — comportamento da interface (sem dependências) */
+/* IDDMask v1.7.0 — comportamento da interface (sem dependências) */
 (function () {
   'use strict';
   var csrf = document.body.getAttribute('data-csrf') || '';
@@ -272,23 +272,75 @@
       w.innerHTML = '<div class="body"><span class="typing"><i></i><i></i><i></i></span> <span class="muted small">a mascarar e a perguntar à IA…</span></div>';
       msgs.appendChild(w);
       w.scrollIntoView({ block: 'end' });
+      var fail = function (msg) {
+        w.remove();
+        err.textContent = msg;
+        btn.disabled = false;
+      };
+      var done = function (j) {
+        if (j.error) { fail(j.error); return; }
+        window.location.href = '/p/' + ask.getAttribute('data-pid') + '/chat?c=' + j.conversation_id;
+      };
+      // a resposta chega em streaming (SSE): o texto aparece enquanto a IA escreve, já com os valores reais
+      var live = null;
+      var onEvent = function (name, data) {
+        var j;
+        try { j = JSON.parse(data); } catch (x) { return; }
+        if (name === 'delta') {
+          if (!live) {
+            w.innerHTML = '';
+            live = document.createElement('div');
+            live.className = 'body streaming';
+            w.appendChild(live);
+          }
+          live.textContent += j.text;
+          if (window.innerHeight + window.scrollY >= document.body.scrollHeight - 120) { w.scrollIntoView({ block: 'end' }); }
+        } else if (name === 'done' || name === 'error') {
+          finished = true;
+          done(j);
+        }
+      };
+      var finished = false;
       fetch(ask.getAttribute('action'), {
         method: 'POST', body: new FormData(ask), credentials: 'same-origin',
-        headers: { 'Accept': 'application/json', 'X-Requested-With': 'fetch' }
-      }).then(function (r) { return r.text(); }).then(function (t) {
-        var j;
-        try { j = JSON.parse(t); } catch (x) { j = { error: 'Resposta inválida do servidor.' }; }
-        if (j.error) {
-          w.remove();
-          err.textContent = j.error;
-          btn.disabled = false;
-          return;
+        headers: { 'Accept': 'text/event-stream', 'X-Requested-With': 'fetch' }
+      }).then(function (r) {
+        var ct = r.headers.get('Content-Type') || '';
+        if (ct.indexOf('text/event-stream') !== 0 || !r.body || !r.body.getReader) {
+          return r.text().then(function (t) {
+            var j;
+            try { j = JSON.parse(t); } catch (x) { j = { error: 'Resposta inválida do servidor (' + r.status + ').' }; }
+            done(j);
+          });
         }
-        window.location.href = '/p/' + ask.getAttribute('data-pid') + '/chat?c=' + j.conversation_id;
+        var reader = r.body.getReader();
+        var dec = new TextDecoder();
+        var buf = '';
+        var pump = function () {
+          return reader.read().then(function (res) {
+            if (res.value) { buf += dec.decode(res.value, { stream: true }); }
+            var p;
+            while ((p = buf.indexOf('\n\n')) !== -1) {
+              var block = buf.slice(0, p);
+              buf = buf.slice(p + 2);
+              var name = 'message';
+              var data = '';
+              block.split('\n').forEach(function (line) {
+                if (line.indexOf('event:') === 0) { name = line.slice(6).trim(); }
+                else if (line.indexOf('data:') === 0) { data += line.slice(5).replace(/^ /, ''); }
+              });
+              if (data) { onEvent(name, data); }
+            }
+            if (res.done) {
+              if (!finished) { fail(live ? 'A ligação caiu antes do fim da resposta. Recarregue a conversa.' : 'Falha de ligação. Tente novamente.'); }
+              return;
+            }
+            return pump();
+          });
+        };
+        return pump();
       }).catch(function () {
-        w.remove();
-        err.textContent = 'Falha de ligação. Tente novamente.';
-        btn.disabled = false;
+        if (!finished) { fail('Falha de ligação. Tente novamente.'); }
       });
     });
   }

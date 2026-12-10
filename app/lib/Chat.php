@@ -1,6 +1,6 @@
 <?php
 /**
- * IDDMask v1.2.0 — perguntas à IA sobre os documentos de um projeto
+ * IDDMask v1.7.0 — perguntas à IA sobre os documentos de um projeto
  *
  * Poupança de tokens:
  *  1. Cache local (response_cache): pedido idêntico -> resposta guardada, 0 tokens.
@@ -192,13 +192,44 @@ TXT;
         if ($cached) {
             $answerMasked = (string) $cached['response_masked'];
             $this->db->run('UPDATE response_cache SET hits = hits + 1, last_hit_at = UTC_TIMESTAMP() WHERE id = ?', [$cached['id']]);
+            if (isset($opt['on_text']) && is_callable($opt['on_text'])) {
+                ($opt['on_text'])($masker->unmask($answerMasked));
+            }
             $fromCache = true;
             $cost = 0.0;
         } else {
-            $key = $this->app->users()->resolveApiKey($this->ws->userId);
-            $keySource = $key['source'];
-            $res = $this->app->anthropic()->messages($key['key'], $payload, $opt['tick'] ?? null);
-            sodium_memzero($key['key']);
+            try {
+                $key = $this->app->users()->resolveApiKey($this->ws->userId);
+                $keySource = $key['source'];
+                if (isset($opt['on_text']) && is_callable($opt['on_text'])) {
+                    // streaming: cada pedaço sai já reidentificado, sem cortar marcadores a meio
+                    $su = new StreamUnmasker($masker);
+                    $onText = $opt['on_text'];
+                    try {
+                        $res = $this->app->anthropic()->messagesStream($key['key'], $payload, static function (string $t) use ($su, $onText) {
+                            $out = $su->push($t);
+                            if ($out !== '') {
+                                $onText($out);
+                            }
+                        }, $opt['tick'] ?? null);
+                    } finally {
+                        sodium_memzero($key['key']);
+                    }
+                    $rest = $su->flush();
+                    if ($rest !== '') {
+                        $onText($rest);
+                    }
+                } else {
+                    $res = $this->app->anthropic()->messages($key['key'], $payload, $opt['tick'] ?? null);
+                    sodium_memzero($key['key']);
+                }
+            } catch (\Throwable $e) {
+                if ($conv === null) {
+                    // conversa nova sem resposta (limite atingido, chave recusada, falha): não deixar uma conversa vazia
+                    $this->db->run('DELETE FROM conversations WHERE id = ?', [$convId]);
+                }
+                throw $e;
+            }
             $answerMasked = '';
             foreach ($res['content'] ?? [] as $block) {
                 if (($block['type'] ?? '') === 'text') {
@@ -234,6 +265,9 @@ TXT;
                  (int) $usage['cache_creation_input_tokens'], (int) $usage['cache_read_input_tokens'], $fromCache ? 1 : 0, $cost]
             );
         });
+        if (!$fromCache) {
+            $this->app->limits()->afterSpend($this->ws->userId, $keySource);
+        }
         $this->app->audit($this->ws->userId, $projectId, 'send_to_ai', [
             'conversation_id' => $convId, 'mode' => $mode, 'local_cache' => $fromCache, 'key_source' => $keySource,
         ]);
@@ -327,6 +361,7 @@ TXT;
             [$projectId, $this->ws->userId, $convId, $key['source'] ?? 'own', $model, (int) $u['input_tokens'], (int) $u['output_tokens'],
              Pricing::cost($this->db, $model, $u)]
         );
+        $this->app->limits()->afterSpend($this->ws->userId, (string) ($key['source'] ?? 'own'));
         return $summary;
     }
 

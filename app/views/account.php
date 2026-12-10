@@ -1,5 +1,5 @@
 <?php
-/** IDDMask v1.5.0 — conta: chave API, palavra-passe e consumo */
+/** IDDMask v1.7.0 — conta: chave API, palavra-passe, consumo e limite de gasto */
 defined('IDDMASK') || exit;
 use IDDMask\Web\View as V;
 $tot = ['requests' => 0, 'input_tokens' => 0, 'output_tokens' => 0, 'cache_read_tokens' => 0, 'cache_creation_tokens' => 0, 'local_cache_hits' => 0, 'cost_usd' => 0.0];
@@ -83,7 +83,14 @@ foreach ($usage as $r) {
     <div class="stat"><span>Pedidos este mês</span><b><?= V::num($tot['requests']) ?></b><span><?= V::num($tot['local_cache_hits']) ?> respondidos pela cache local</span></div>
     <div class="stat"><span>Tokens de entrada</span><b><?= V::num($tot['input_tokens']) ?></b><span>+ <?= V::num($tot['cache_creation_tokens']) ?> escritos na cache</span></div>
     <div class="stat"><span>Lidos da cache</span><b><?= V::num($tot['cache_read_tokens']) ?></b><span>cobrados a cerca de 10%</span></div>
-    <div class="stat"><span>Custo estimado</span><b>US$ <?= V::num($tot['cost_usd'], 2) ?></b><span>se os preços estiverem configurados</span></div>
+    <div class="stat"><span>Custo estimado este mês</span><b>US$ <?= V::num($limits['spent'], 2) ?></b>
+      <?php if ($limits['limit'] !== null): ?>
+        <meter class="limitbar" min="0" max="<?= V::e((string) max(0.01, $limits['limit'])) ?>" low="<?= V::e((string) ($limits['limit'] * $limits['warn_pct'] / 100)) ?>" high="<?= V::e((string) ($limits['limit'] * 0.999)) ?>" optimum="0" value="<?= V::e((string) $limits['spent']) ?>"></meter>
+        <span><?= $limits['blocked'] ? 'Limite atingido — ' : '' ?><?= V::num((int) $limits['pct']) ?>% do limite de US$ <?= V::num($limits['limit'], 2) ?></span>
+      <?php else: ?>
+        <span>sem limite mensal definido</span>
+      <?php endif; ?>
+    </div>
   </div>
 
   <section class="card tbl-wrap">

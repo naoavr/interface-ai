@@ -6,8 +6,8 @@
 declare(strict_types=1);
 
 const IDDMASK = true;
-const IDDMASK_VERSION = '1.6.1';
-const IDDMASK_SCHEMA = '1.6.0';
+const IDDMASK_VERSION = '1.7.0';
+const IDDMASK_SCHEMA = '1.7.0';
 define('IDDMASK_ROOT', dirname(__DIR__));
 
 foreach (['pdo_mysql', 'sodium', 'curl', 'mbstring'] as $ext) {

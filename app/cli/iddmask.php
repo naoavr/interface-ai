@@ -1,6 +1,6 @@
 <?php
 /**
- * IDDMask v1.6.0 — linha de comandos
+ * IDDMask v1.7.0 — linha de comandos
  *
  *   php iddmask.php migrate                          cria/atualiza o esquema
  *   php iddmask.php worker [--once]                  processa a fila (systemd)
@@ -10,6 +10,7 @@
  *   php iddmask.php user:key <email>                 define a chave API própria (pede a chave)
  *   php iddmask.php user:key <email> --remove
  *   php iddmask.php user:platform <email> on|off     autoriza/retira a chave da plataforma
+ *   php iddmask.php user:limit <email> <usd>|off     limite de gasto mensal (ex.: 25)
  *   php iddmask.php user:password <email>
  *   php iddmask.php user:disable <email> | user:enable <email>
  *   php iddmask.php user:delete <email> --yes        apaga a conta e TODOS os dados dela
@@ -265,6 +266,14 @@ try {
             need($pos, 2, 'user:platform <email> on|off');
             $app->users()->setAllowPlatformKey(userId($app, $pos[0]), $pos[1] === 'on');
             out('Feito.');
+            break;
+
+        case 'user:limit':
+            need($pos, 2, 'user:limit <email> <usd>|off');
+            $uidL = userId($app, $pos[0]);
+            $app->users()->setMonthlyLimit($uidL, $pos[1] === 'off' ? null : (float) str_replace(',', '.', $pos[1]));
+            $st = $app->limits()->status($uidL);
+            out($st['limit'] === null ? 'Sem limite mensal.' : sprintf('Limite mensal: %.2f USD (gasto este mês: %.2f USD).', $st['limit'], $st['spent']));
             break;
 
         case 'user:password':

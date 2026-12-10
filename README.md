@@ -1,4 +1,4 @@
-# IDDMask v1.6.1 — plataforma intermediária e confidencial entre utilizadores e IA
+# IDDMask v1.7.0 — plataforma intermediária e confidencial entre utilizadores e IA
 
 Deteta e mascara dados confidenciais antes de qualquer envio à IA. Organiza documentos por projetos e pastas, pesquisa localmente com vetores e reidentifica as respostas só para o dono. É multi-utilizador, com isolamento total entre contas, e cada utilizador pode usar a sua própria chave da API Anthropic.
 
@@ -34,6 +34,25 @@ interface-ai/
     ├── backup/                    teste das cópias de segurança
     └── rotate/                    teste da rotação da chave-mestra
 ```
+
+## Alterações na v1.7.0
+
+- **Resposta da IA em tempo real**: o texto aparece enquanto a IA escreve, como no Claude.
+  - Os valores reais aparecem logo durante a escrita. Um marcador que chegue partido a meio (`[PES` + `SOA_1]`) só é mostrado quando está completo, por isso nunca se vê um marcador.
+  - Funciona através do túnel Cloudflare (streaming SSE com `X-Accel-Buffering: no`).
+  - As respostas da cache local também aparecem no mesmo sítio.
+- **Limites de gasto mensal** (em USD, mês civil):
+  - por conta, em **Administração** (coluna «Gasto do mês / limite»), ou com `iddmask user:limit`;
+  - para a chave da plataforma, somando todas as contas que a usam, em **Administração › Limites de gasto**;
+  - ao atingir o limite, os pedidos à IA são recusados com uma mensagem clara, mas as respostas já guardadas em cache continuam a funcionar;
+  - aviso na conversa e barra em **Conta e consumo**;
+  - email ao utilizador (ou aos administradores, no caso da chave da plataforma) aos 80% (configurável) e aos 100%, uma vez por mês;
+  - consultar e importar um lote já enviado nunca é bloqueado (já está pago).
+- **nginx independente do IP**: com `--trust-proxy`, o nginx escuta em `0.0.0.0` e só aceita ligações do próprio servidor, do cloudflared e de `--web-allow`. Os outros recebem 403, e falsificar o `CF-Connecting-IP` não contorna o controlo. Se o IP do contentor mudar, o nginx continua a arrancar. O túnel aponta para um IP, por isso o IP fixo continua recomendado.
+  - Instalações com `--web-listen <IP>:8080 --trust-proxy …` passam automaticamente a este modo na atualização.
+  - Opção nova `--web-allow <IP ou rede>` para acesso direto na rede local (além do túnel).
+- Uma pergunta nova que falhe (limite atingido, chave recusada, falha da API) já não deixa uma conversa vazia na lista.
+- Esquema 1.7.0, aplicado automaticamente pela migração `sql/migrations/1.7.0.sql`.
 
 ## Alterações na v1.6.1
 
@@ -208,7 +227,7 @@ O script faz, por ordem:
 
 > ⚠️ **Faça uma cópia de segurança de `/etc/iddmask/app.ini` fora do servidor.** A chave-mestra cifra todos os documentos, valores e chaves API. Sem ela, os dados não se recuperam.
 
-Opções: `--no-mariadb` (BD noutra máquina; preencher `[db]` no `app.ini`), `--bind <ip>` (serviço NLP acessível pela rede privada), `--skip-tests`.
+Opções: `--no-mariadb` (BD noutra máquina; preencher `[db]` no `app.ini`), `--bind <ip>` (serviço NLP acessível pela rede privada), `--skip-tests`, `--trust-proxy <ip>` e `--web-allow <ip ou rede>` (ver o túnel abaixo).
 
 Para **atualizar**, use **Administração › Atualizações** (ver abaixo). Configuração, chaves e dados mantêm-se, e o esquema é migrado automaticamente.
 
@@ -226,7 +245,10 @@ Para **atualizar**, use **Administração › Atualizações** (ver abaixo). Con
    ```
    Depois, entre pelo browser e crie as outras contas em **Administração**.
 
-Se o `cloudflared` correr **noutra máquina** da rede (por exemplo, um LXC com vários túneis), instale com `--web-listen <IP-da-VM>:8080 --trust-proxy <IP-do-cloudflared>` e aponte o *Service* para `http://<IP-da-VM>:8080`. Nesse caso, restrinja a porta 8080 na firewall do Proxmox para aceitar apenas o IP do cloudflared.
+Se o `cloudflared` correr **noutra máquina** da rede (por exemplo, um LXC com vários túneis), instale com `--trust-proxy <IP-do-cloudflared>` e aponte o *Service* para `http://<IP-da-VM>:8080`.
+- O nginx passa a escutar em todos os IPs da máquina, na porta 8080 (outra porta: `--web-listen 0.0.0.0:<porta>`), e só aceita o próprio servidor e o cloudflared; o resto recebe 403.
+- Para entrar também diretamente na rede local, sem passar pelo túnel, acrescente `--web-allow 10.0.1.0/24` (IP ou rede).
+- Dê um IP fixo à VM/contentor (ou uma reserva no DHCP): o *Service* do túnel aponta para esse IP.
 
 Recomendado: uma política **Cloudflare Access** para o subdomínio (por exemplo, código por email só para os vossos endereços). Fica como segunda camada antes do login da plataforma.
 
@@ -346,6 +368,7 @@ iddmask user:list                                           #   só leitura
 iddmask user:key ana@exemplo.pt                             # ✎ pede e valida a chave sk-ant-…
 iddmask user:key ana@exemplo.pt --remove                    # ✎
 iddmask user:platform ana@exemplo.pt on|off                 # ✎ autoriza a chave da plataforma
+iddmask user:limit ana@exemplo.pt 25|off                    # ✎ limite de gasto mensal em USD
 iddmask user:disable|user:enable ana@exemplo.pt             # ✎
 iddmask user:delete ana@exemplo.pt --yes                    # ✎ apaga a conta e TODOS os dados dela
 
@@ -514,4 +537,12 @@ MAIL_LOG=/tmp/mails.jsonl FAKE_LOG=/tmp/anthropic.log BASE_URL=http://127.0.0.1:
 ```
 
 Rotação da chave-mestra (15 verificações), sobre a BD deixada pelo teste de ponta a ponta e com uma cópia do `app.ini`: `IDDMASK_CONFIG=/caminho/teste.ini tests/rotate/run.sh`. No fim, essa BD fica cifrada com chaves que só existem na cópia (já apagada): recrie-a antes de outros testes.
+
+Funcionalidades da v1.7.0 no browser (17 verificações): resposta em streaming (aparece aos poucos, com valores reais e sem nenhum marcador visível, nem partido), cache local, limites de gasto (administração, conta, aviso e recusa na conversa, chave da plataforma) e isolamento. Foi corrido também através de nginx e PHP-FPM reais, o que confirma que o streaming não fica retido pelo nginx:
+
+```bash
+FAKE_LOG=/tmp/anthropic.log BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/ui/ui_v17_test.py
+```
+
+O teste de ponta a ponta tem agora 49 verificações, incluindo os limites (recusa, cache local, chave da plataforma, sem conversas vazias).
 

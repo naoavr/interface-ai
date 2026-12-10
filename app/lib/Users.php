@@ -1,6 +1,6 @@
 <?php
 /**
- * IDDMask v1.2.0 — contas de utilizador e chaves API
+ * IDDMask v1.7.0 — contas de utilizador e chaves API
  *
  * Os utilizadores são independentes: cada um só vê a sua área de trabalho.
  * O papel "admin" gere contas (criar, desativar, apagar, autorizar a chave
@@ -91,10 +91,26 @@ final class Users
     public function list(): array
     {
         return $this->app->db->all(
-            'SELECT id, email, name, role, active, (anthropic_key_enc IS NOT NULL) AS has_own_key,
-                    allow_platform_key, (totp_secret_enc IS NOT NULL) AS has_2fa, created_at, last_login_at
-             FROM users ORDER BY email'
+            'SELECT u.id, u.email, u.name, u.role, u.active, (u.anthropic_key_enc IS NOT NULL) AS has_own_key,
+                    u.allow_platform_key, (u.totp_secret_enc IS NOT NULL) AS has_2fa, u.created_at, u.last_login_at,
+                    u.monthly_limit_usd,
+                    (SELECT COALESCE(SUM(a.cost_usd), 0) FROM api_usage a WHERE a.user_id = u.id AND a.created_at >= ?) AS spent_month
+             FROM users u ORDER BY u.email',
+            [gmdate('Y-m-01 00:00:00')]
         );
+    }
+
+    /** Limite de gasto mensal em USD (null = sem limite). */
+    public function setMonthlyLimit(int $userId, ?float $usd): void
+    {
+        $this->get($userId);
+        if ($usd !== null && ($usd < 0 || $usd > 1000000)) {
+            throw new UserError('Limite inválido.');
+        }
+        $this->app->db->run('UPDATE users SET monthly_limit_usd = ? WHERE id = ?', [$usd === null ? null : round($usd, 2), $userId]);
+        // novo limite: os avisos deste mês podem voltar a ser enviados
+        $this->app->db->run("DELETE FROM limit_notices WHERE scope = ? AND period = ?", ["user:{$userId}", gmdate('Y-m')]);
+        $this->app->audit($userId, null, 'monthly_limit_set', ['usd' => $usd]);
     }
 
     public function setPassword(int $userId, string $password): void
@@ -339,17 +355,28 @@ final class Users
      * se o administrador o autorizou e ela existir no app.ini.
      * @return array{key:string, source:string}
      */
-    public function resolveApiKey(int $userId): array
+    /**
+     * Chave a usar: a própria, senão a da plataforma (se autorizada).
+     * $spend = true (pedido pago): recusa se o limite de gasto do mês já foi atingido (Limits).
+     * $spend = false: consultas sem custo (estado e resultados de um lote já pago, cancelar).
+     */
+    public function resolveApiKey(int $userId, bool $spend = true): array
     {
         $u = $this->app->db->one('SELECT anthropic_key_enc, allow_platform_key, active FROM users WHERE id = ?', [$userId]);
         if (!$u || !(int) $u['active']) {
             throw new NotFound('Utilizador');
         }
         if ($u['anthropic_key_enc'] !== null) {
+            if ($spend) {
+                $this->app->limits()->assertCanSpend($userId, 'own');
+            }
             return ['key' => $this->app->crypto->openApiKey($u['anthropic_key_enc'], $userId), 'source' => 'own'];
         }
         $platform = $this->app->config->str('anthropic', 'platform_key');
         if ((int) $u['allow_platform_key'] && $platform !== '') {
+            if ($spend) {
+                $this->app->limits()->assertCanSpend($userId, 'platform');
+            }
             return ['key' => $platform, 'source' => 'platform'];
         }
         throw new UserError('Não tem chave da API Anthropic configurada. Adicione a sua chave nas definições da conta.');

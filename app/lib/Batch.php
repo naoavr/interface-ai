@@ -1,6 +1,6 @@
 <?php
 /**
- * IDDMask v1.5.0 — análise em massa pela Batch API (50% do preço)
+ * IDDMask v1.7.0 — análise em massa pela Batch API (50% do preço)
  *
  * Para cada documento pronto no âmbito (projeto ou pasta), pede à IA os
  * metadados (tipo, resumo, partes, datas, valores, prazos) a partir do texto
@@ -170,7 +170,7 @@ TXT;
         if (!in_array($b['status'], ['submitted', 'in_progress', 'ended'], true)) {
             return false;
         }
-        $key = $this->app->users()->resolveApiKey($this->ws->userId);
+        $key = $this->app->users()->resolveApiKey($this->ws->userId, false);   // já pago: consultar não gasta
         try {
             $info = $this->app->anthropic()->getBatch($key['key'], (string) $b['provider_batch_id']);
             $status = (string) ($info['processing_status'] ?? '');
@@ -197,7 +197,7 @@ TXT;
         if (!in_array($b['status'], ['submitted', 'in_progress'], true)) {
             throw new UserError('Este lote já não está em curso.');
         }
-        $key = $this->app->users()->resolveApiKey($this->ws->userId);
+        $key = $this->app->users()->resolveApiKey($this->ws->userId, false);
         $this->app->anthropic()->cancelBatch($key['key'], (string) $b['provider_batch_id']);
         sodium_memzero($key['key']);
         $this->app->audit($this->ws->userId, (int) $b['project_id'], 'batch_canceled', ['batch_id' => $batchId]);
@@ -269,6 +269,7 @@ TXT;
                  $usage['cache_creation_input_tokens'], $usage['cache_read_input_tokens'], $cost]
             );
         });
+        $this->app->limits()->afterSpend($this->ws->userId, (string) $b['key_source']);
         $this->app->audit($this->ws->userId, (int) $b['project_id'], 'batch_imported', ['batch_id' => $batchId, 'ok' => $ok, 'failed' => $fail]);
     }
 

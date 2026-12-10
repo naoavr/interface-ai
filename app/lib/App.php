@@ -46,6 +46,11 @@ final class App
         $this->nlp = $n;
     }
 
+    public function limits(): Limits
+    {
+        return new Limits($this);
+    }
+
     public function mailer(): Mailer
     {
         return new Mailer($this->config);

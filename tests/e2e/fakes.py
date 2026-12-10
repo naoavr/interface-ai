@@ -2,7 +2,7 @@
 
 Anthropic falsa:
   GET  /v1/models                       200 se a chave começar por sk-ant-valid, senão 401
-  POST /v1/messages                     responde com os marcadores que recebeu; simula prompt cache
+  POST /v1/messages                     responde com os marcadores que recebeu; simula prompt cache (e stream: true)
   POST /v1/messages/batches             guarda o lote; GET devolve-o já terminado
   GET  /v1/messages/batches/<id>/results  JSONL com metadados extraídos (o 1.º pedido falha de propósito)
 Todos os pedidos ficam registados (uma linha JSON por pedido) no ficheiro indicado.
@@ -124,8 +124,33 @@ class Anthropic(Base):
         seen.add(key)
         usage = {"input_tokens": 20, "output_tokens": 30,
                  "cache_read_input_tokens": n if hit else 0, "cache_creation_input_tokens": 0 if hit else n}
+        if body.get("stream"):
+            return self._stream(body["model"], ans, usage)
         self._j(200, {"id": "msg_test", "type": "message", "role": "assistant", "model": body["model"],
                       "content": [{"type": "text", "text": ans}], "stop_reason": "end_turn", "usage": usage})
+
+    def _stream(self, model, ans, usage):
+        """Resposta em SSE como a API real, em pedaços de 3 caracteres (corta os marcadores a meio)."""
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+
+        def ev(name, data):
+            self.wfile.write(f"event: {name}\ndata: {json.dumps(data)}\n\n".encode())
+            self.wfile.flush()
+        start = dict(usage, output_tokens=1)
+        ev("message_start", {"type": "message_start", "message": {"id": "msg_test", "type": "message", "role": "assistant",
+                             "model": model, "content": [], "stop_reason": None, "usage": start}})
+        ev("content_block_start", {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}})
+        ev("ping", {"type": "ping"})
+        for i in range(0, len(ans), 3):
+            ev("content_block_delta", {"type": "content_block_delta", "index": 0,
+                                       "delta": {"type": "text_delta", "text": ans[i:i + 3]}})
+            __import__("time").sleep(0.02)
+        ev("content_block_stop", {"type": "content_block_stop", "index": 0})
+        ev("message_delta", {"type": "message_delta", "delta": {"stop_reason": "end_turn"},
+                             "usage": {"output_tokens": usage["output_tokens"]}})
+        ev("message_stop", {"type": "message_stop"})
 
 
 for port, h in ((11434, Ollama), (9911, Anthropic)):

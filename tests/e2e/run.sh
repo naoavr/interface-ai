@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =====================================================================
-# IDDMask v1.6.0 — teste de ponta a ponta (multi-utilizador, isolamento,
+# IDDMask v1.7.0 — teste de ponta a ponta (multi-utilizador, isolamento,
 # mascaramento, cache). NÃO correr em produção: usa uma BD de teste.
 #
 # Requisitos: serviço NLP a correr, tests/e2e/fakes.py a correr
@@ -148,6 +148,22 @@ $C worker --once >/dev/null
 expect "documentos prontos de novo" "$($C doc:list ana@teste.pt "$PA" | grep -c ready)" "2"
 expect "marcadores mantêm-se depois de reprocessar" "$($C ask ana@teste.pt "$PA" "O Carlos Manuel Ribeiro tem IBAN?")" "\[PESSOA_1\]"
 expect "Bruno não reprocessa projeto da Ana" "$($C project:reprocess bruno@teste.pt "$PA" 2>&1)" "não encontrado"
+
+echo "== v1.7.0: limites de gasto"
+DB() { php -r 'require "'"${ROOT}"'/app/lib/bootstrap.php"; $a = IDDMask\App::boot(); echo $a->db->value($argv[1]);' "$1"; }
+SPENT=$(DB "SELECT ROUND(SUM(cost_usd),6) FROM api_usage a JOIN users u ON u.id=a.user_id WHERE u.email='ana@teste.pt'")
+expect "Ana já tem gasto registado" "$SPENT" "^0*\.[0-9]*[1-9]"
+expect "limite abaixo do gasto" "$($C user:limit ana@teste.pt 0.000001)" "Limite mensal"
+NCONV=$(DB "SELECT COUNT(*) FROM conversations")
+expect "pergunta nova recusada pelo limite" "$($C ask ana@teste.pt "$PA" "Pergunta nova depois do limite?" 2>&1)" "limite de gasto"
+expect "sem conversa vazia deixada" "$(DB "SELECT COUNT(*) FROM conversations")" "^${NCONV}$"
+expect "cache local continua a responder" "$($C ask ana@teste.pt "$PA" "Qual o IBAN do Carlos Manuel Ribeiro?" 2>&1)" "CACHE LOCAL"
+expect "sem limite volta a funcionar" "$($C user:limit ana@teste.pt off)" "Sem limite"
+expect "pergunta aceite sem limite" "$($C ask ana@teste.pt "$PA" "Pergunta nova depois do limite?" 2>&1)" "chave own"
+php -r 'require "'"${ROOT}"'/app/lib/bootstrap.php"; $a = IDDMask\App::boot(); $a->db->run("UPDATE settings SET v = ? WHERE k = ?", ["0", "platform_monthly_limit_usd"]);'
+expect "chave da plataforma no limite recusa o Bruno" "$($C ask bruno@teste.pt "$PB" "Outra pergunta com limite?" 2>&1)" "chave da plataforma atingiu"
+expect "a Ana (chave própria) não é afetada" "$($C ask ana@teste.pt "$PA" "E com a plataforma no limite?" 2>&1)" "chave own"
+php -r 'require "'"${ROOT}"'/app/lib/bootstrap.php"; $a = IDDMask\App::boot(); $a->db->run("UPDATE settings SET v = ? WHERE k = ?", ["", "platform_monthly_limit_usd"]);'
 
 echo "== apagar conta"
 expect "conta do Bruno apagada" "$($C user:delete bruno@teste.pt --yes)" "apagada"

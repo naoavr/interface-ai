@@ -257,3 +257,12 @@ mark.hl-off { background: transparent; border-bottom: 2px dotted #B8C0CB; }
 .tbl th.sel, .tbl td.sel { width: 36px; padding-right: 0; }
 .tbl td.sel input, .tbl th.sel input { width: 16px; height: 16px; margin: 0; vertical-align: middle; }
 
+/* v1.7.0 — resposta em streaming e limites de gasto */
+.msg-a .body.streaming { white-space: pre-wrap; }
+.msg-a .body.streaming::after { content: "▍"; margin-left: 1px; opacity: .6; animation: blink 1s steps(2) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+meter.limitbar { display: block; width: 100%; height: 10px; margin: 6px 0 4px; }
+.limit-input { width: 90px; }
+.flash.warn { background: var(--warn-bg); color: var(--warn); }
+.mt4 { margin-top: 4px; }
+
