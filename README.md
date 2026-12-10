@@ -35,6 +35,18 @@ interface-ai/
     └── rotate/                    teste da rotação da chave-mestra
 ```
 
+## Alterações na v2.1.0
+
+Exportação do documento mascarado.
+
+- Em cada documento pronto há um menu **Exportar** com cinco opções: PDF com marcadores, PDF rasurado, Word com marcadores, Word rasurado e texto (.txt).
+- **Com marcadores**: os dados pessoais aparecem como `[PESSOA_1]`, `[NIF_1]`, … Pode enviar o documento a terceiros e continuar a falar das mesmas pessoas sem as identificar.
+- **Rasurado**: cada dado pessoal é substituído por uma barra preta de tamanho fixo, que não revela o tamanho do valor original.
+- O ficheiro é gerado só a partir do texto mascarado guardado na plataforma. Os valores reais nunca entram no ficheiro, nem no serviço que o gera.
+- A exportação não preserva o layout original (tabelas, imagens, colunas). Contém o texto do documento, página a página.
+- Cada exportação fica registada na auditoria (`export_masked`, com formato e modo). Só o dono do projeto pode exportar.
+- Não há alterações à base de dados.
+
 ## Alterações na v2.0.0
 
 Deteção mais completa.
@@ -597,6 +609,7 @@ Funcionalidades da v1.7.0 no browser (17 verificações): resposta em streaming 
 
 ```bash
 FAKE_LOG=/tmp/anthropic.log BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/ui/ui_v17_test.py
+BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/ui/ui_v21_test.py
 ```
 
 O teste de ponta a ponta tem agora 49 verificações, incluindo os limites (recusa, cache local, chave da plataforma, sem conversas vazias).

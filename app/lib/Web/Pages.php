@@ -430,6 +430,43 @@ final class Pages
         exit;
     }
 
+    /**
+     * Exporta o texto MASCARADO do documento (nunca os valores reais).
+     * f = pdf|docx|txt ; m = tokens (marcadores visíveis) | redact (barras pretas).
+     */
+    public function docExport(int $did): void
+    {
+        $me = Http::requireUser($this->app);
+        $ws = $this->ws();
+        $doc = $ws->document($did);
+        if ($doc['status'] !== 'ready') {
+            throw new NotFound('Documento');
+        }
+        $f = Http::str('f', 'pdf');
+        $m = Http::str('m', 'tokens');
+        if (!in_array($f, ['pdf', 'docx', 'txt'], true) || !in_array($m, ['tokens', 'redact'], true)) {
+            throw new NotFound('Formato');
+        }
+        $pages = [];
+        foreach ($this->app->db->all('SELECT page_no, text_masked FROM document_pages WHERE document_id = ? ORDER BY page_no', [$did]) as $p) {
+            $pages[] = ['page' => (int) $p['page_no'], 'text' => (string) $p['text_masked']];
+        }
+        session_write_close();
+        $bytes = $this->app->nlp()->render($doc['original_name'], $pages, $f, $m);
+        $this->app->audit($me['id'], (int) $doc['project_id'], 'export_masked', ['document_id' => $did, 'format' => $f, 'mode' => $m]);
+        $base = preg_replace('/\.[A-Za-z0-9]{1,5}$/', '', $doc['original_name']) ?: 'documento';
+        $name = $base . ($m === 'redact' ? '-rasurado.' : '-mascarado.') . $f;
+        $ascii = preg_replace('/[^A-Za-z0-9._-]+/', '_', $name) ?: 'documento.' . $f;
+        $mime = ['pdf' => 'application/pdf', 'docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                 'txt' => 'text/plain; charset=utf-8'][$f];
+        header('Content-Type: ' . $mime);
+        header('Content-Length: ' . strlen($bytes));
+        header("Content-Disposition: attachment; filename=\"{$ascii}\"; filename*=UTF-8''" . rawurlencode($name));
+        header('Cache-Control: no-store');
+        echo $bytes;
+        exit;
+    }
+
     // ==================================================================
     // Análise em massa (Batch API) e metadados
     // ==================================================================

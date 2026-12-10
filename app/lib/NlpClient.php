@@ -1,6 +1,6 @@
 <?php
 /**
- * IDDMask v1.2.0 — cliente do serviço NLP interno (Python)
+ * IDDMask v2.1.0 — cliente do serviço NLP interno (Python)
  */
 declare(strict_types=1);
 
@@ -66,6 +66,40 @@ final class NlpClient
     public function embed(array $texts): array
     {
         return $this->call('/embed', ['texts' => array_values($texts)], true, 900);
+    }
+
+    /**
+     * Gera PDF, Word ou texto a partir de páginas JÁ MASCARADAS. Devolve os bytes do ficheiro.
+     * @param array<int, array{page:int,text:string}> $pages
+     */
+    public function render(string $title, array $pages, string $format, string $mode): string
+    {
+        $ch = curl_init($this->url . '/render');
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_POST => true,
+            CURLOPT_POSTFIELDS => json_encode(['title' => $title, 'pages' => array_values($pages), 'format' => $format, 'mode' => $mode],
+                JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+            CURLOPT_HTTPHEADER => ['X-Service-Token: ' . $this->token, 'Content-Type: application/json'],
+            CURLOPT_TIMEOUT => 300,
+            CURLOPT_CONNECTTIMEOUT => 5,
+        ]);
+        $res = curl_exec($ch);
+        $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $err = curl_error($ch);
+        curl_close($ch);
+        if ($res === false) {
+            throw new \RuntimeException("Serviço NLP inacessível ({$this->url}): {$err}");
+        }
+        if ($status !== 200) {
+            $data = json_decode((string) $res, true);
+            $detail = is_array($data) && is_string($data['detail'] ?? null) ? $data['detail'] : substr((string) $res, 0, 300);
+            if ($status === 413 || $status === 422) {
+                throw new UserError($detail);
+            }
+            throw new \RuntimeException("Serviço NLP /render: HTTP {$status} {$detail}");
+        }
+        return (string) $res;
     }
 
     private function call(string $path, array $body, bool $json, int $timeout = 120): array

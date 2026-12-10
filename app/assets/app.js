@@ -1,4 +1,4 @@
-/* IDDMask v1.7.0 — comportamento da interface (sem dependências) */
+/* IDDMask v2.1.0 — comportamento da interface (sem dependências) */
 (function () {
   'use strict';
   var csrf = document.body.getAttribute('data-csrf') || '';
@@ -344,4 +344,14 @@
       });
     });
   }
+
+  // v2.1.0 — menus de exportação: fechar ao clicar fora, ao escolher uma opção ou com Esc
+  document.addEventListener('click', function (e) {
+    document.querySelectorAll('details.dd[open]').forEach(function (d) {
+      if (!d.contains(e.target) || (e.target.closest && e.target.closest('.dd-menu a'))) { d.removeAttribute('open'); }
+    });
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') { document.querySelectorAll('details.dd[open]').forEach(function (d) { d.removeAttribute('open'); }); }
+  });
 })();

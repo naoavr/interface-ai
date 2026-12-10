@@ -19,6 +19,7 @@ import os
 import tempfile
 from contextlib import asynccontextmanager
 
+from fastapi.responses import Response
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
@@ -63,6 +64,13 @@ class DetectIn(BaseModel):
     never: list[str] = Field(default_factory=list)
     min_score: float = 0.0
     llm: bool = False   # verificação adicional com o modelo local (se LLM_MODEL estiver configurado)
+
+
+class RenderIn(BaseModel):
+    title: str = Field(default="Documento", max_length=300)
+    pages: list[dict]
+    format: str = "pdf"      # pdf | docx | txt
+    mode: str = "tokens"     # tokens | redact
 
 
 class PageIn(BaseModel):
@@ -171,6 +179,21 @@ def detect(body: DetectIn):
     if body.texts is None:
         return {"entities": results[0]}
     return {"results": results}
+
+
+@app.post("/render", dependencies=[Depends(require_token)])
+def render(body: RenderIn):
+    """Exporta texto JÁ MASCARADO em PDF, Word ou texto (marcadores visíveis ou rasurados)."""
+    from . import render as rnd
+    if body.format not in ("pdf", "docx", "txt") or body.mode not in ("tokens", "redact"):
+        raise HTTPException(422, "Formato ou modo inválido.")
+    if sum(len(str(p.get("text", ""))) for p in body.pages) > config.MAX_DETECT_CHARS * 4:
+        raise HTTPException(413, "Documento demasiado grande para exportar.")
+    fn = {"pdf": rnd.pdf, "docx": rnd.docx, "txt": rnd.text}[body.format]
+    media = {"pdf": "application/pdf",
+             "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+             "txt": "text/plain; charset=utf-8"}[body.format]
+    return Response(content=fn(body.title, body.pages, body.mode), media_type=media)
 
 
 @app.post("/chunk", dependencies=[Depends(require_token)])

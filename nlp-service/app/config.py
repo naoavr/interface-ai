@@ -12,7 +12,7 @@ def _int(name: str, default: int) -> int:
         return default
 
 
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 
 SERVICE_TOKEN = os.environ.get("SERVICE_TOKEN", "").strip()
 

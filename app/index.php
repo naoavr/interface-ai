@@ -64,6 +64,7 @@ $routes = [
     ['POST', '#^/d/(\d+)/delete$#',           fn($id) => $pages->documentDelete((int) $id)],
     ['POST', '#^/d/(\d+)/retry$#',            fn($id) => $pages->documentRetry((int) $id)],
     ['GET',  '#^/d/(\d+)/download$#',         fn($id) => $pages->download((int) $id)],
+    ['GET',  '#^/d/(\d+)/export$#',           fn($id) => $pages->docExport((int) $id)],
     ['GET',  '#^/account$#',                  fn() => $pages->account()],
     ['POST', '#^/account/key$#',              fn() => $pages->accountKey()],
     ['POST', '#^/account/password$#',         fn() => $pages->accountPassword()],

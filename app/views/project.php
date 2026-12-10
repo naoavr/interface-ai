@@ -100,6 +100,19 @@ $cachePct = $inputAll > 0 ? round(100 * (int) $u['cache_read'] / $inputAll) : 0;
               <?php if ($doc['status'] === 'error'): ?>
                 <form class="inline" method="post" action="/d/<?= (int) $doc['id'] ?>/retry"><input type="hidden" name="_csrf" value="<?= V::e($csrf) ?>"><button class="btn sm" type="submit">Repetir</button></form>
               <?php endif; ?>
+              <?php if ($doc['status'] === 'ready'): $eu = '/d/' . (int) $doc['id'] . '/export'; ?>
+              <details class="dd">
+                <summary class="btn sm">Exportar</summary>
+                <div class="dd-menu" role="menu">
+                  <a role="menuitem" href="<?= $eu ?>?f=pdf&amp;m=tokens">PDF com marcadores</a>
+                  <a role="menuitem" href="<?= $eu ?>?f=pdf&amp;m=redact">PDF rasurado</a>
+                  <a role="menuitem" href="<?= $eu ?>?f=docx&amp;m=tokens">Word com marcadores</a>
+                  <a role="menuitem" href="<?= $eu ?>?f=docx&amp;m=redact">Word rasurado</a>
+                  <a role="menuitem" href="<?= $eu ?>?f=txt&amp;m=tokens">Texto (.txt)</a>
+                  <p class="dd-note">Só o texto mascarado: os valores reais não entram no ficheiro.</p>
+                </div>
+              </details>
+              <?php endif; ?>
               <a class="btn sm" href="/d/<?= (int) $doc['id'] ?>/download">Original</a>
               <form class="inline js-confirm" data-confirm="Apagar «<?= V::e($doc['original_name']) ?>» e tudo o que foi extraído dele?" method="post" action="/d/<?= (int) $doc['id'] ?>/delete">
                 <input type="hidden" name="_csrf" value="<?= V::e($csrf) ?>"><button class="btn sm danger" type="submit">Apagar</button>

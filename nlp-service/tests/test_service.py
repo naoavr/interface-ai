@@ -1,5 +1,5 @@
 """
-IDDMask NLP Service v1.6.0 — testes
+IDDMask NLP Service v2.1.0 — testes
 Correr:  SPACY_MODEL=pt_core_news_sm SERVICE_TOKEN=teste pytest -q
 """
 import io
@@ -246,3 +246,26 @@ def test_llm_check_uses_only_values_found_in_text(monkeypatch):
     monkeypatch.setattr(llmcheck, "entities", lambda text, types: [("PESSOA", "joaquim tavares"), ("PESSOA", "nome inventado")])
     res = detect(["Presente o engenheiro joaquim tavares."], types=["PESSOA"], llm=True)[0]
     assert [(e["text"], e["source"]) for e in res] == [("joaquim tavares", "llm")]
+
+
+def test_render_pdf_docx_txt():
+    import io, zipfile
+    import fitz
+    pages = [{"page": 1, "text": "Entre [PESSOA_1], NIF [NIF_1].\nPagamento ao IBAN [IBAN_1]."},
+             {"page": 2, "text": "Assinado por [PESSOA_1] e [PESSOA_2]."}]
+    body = {"title": "contrato.pdf", "pages": pages}
+    client = TestClient(app)
+    for mode in ("tokens", "redact"):
+        r = client.post("/render", json=dict(body, format="pdf", mode=mode), headers=H)
+        assert r.status_code == 200 and r.headers["content-type"] == "application/pdf"
+        doc = fitz.open("pdf", r.content)
+        assert doc.page_count == 2 or doc.page_count == 1
+        t = "".join(p.get_text() for p in doc)
+        assert ("[PESSOA_2]" in t) if mode == "tokens" else ("████████" in t and "[PESSOA" not in t)
+        r = client.post("/render", json=dict(body, format="docx", mode=mode), headers=H)
+        x = zipfile.ZipFile(io.BytesIO(r.content)).read("word/document.xml").decode()
+        assert r.status_code == 200 and (("[NIF_1]" in x) if mode == "tokens" else ("[NIF" not in x))
+    r = client.post("/render", json=dict(body, format="txt", mode="redact"), headers=H)
+    assert r.status_code == 200 and "[IBAN" not in r.text and "████████" in r.text
+    assert client.post("/render", json=dict(body, format="exe", mode="tokens"), headers=H).status_code == 422
+    assert client.post("/render", json=dict(body, format="pdf", mode="tokens")).status_code in (401, 403)
