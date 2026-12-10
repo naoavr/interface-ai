@@ -112,12 +112,17 @@ $cachePct = $inputAll > 0 ? round(100 * (int) $u['cache_read'] / $inputAll) : 0;
               <details class="dd">
                 <summary class="btn sm">Exportar</summary>
                 <div class="dd-menu" role="menu">
+                  <?php if (preg_match('/\.(pdf|docx?|odt|rtf|xlsx?|ods|pptx?|odp|png|jpe?g|tiff?|webp|bmp)$/i', (string) $doc['original_name'])): ?>
+                  <a role="menuitem" href="<?= $eu ?>?f=orig&amp;m=redact" title="O próprio documento, com o aspeto original e barras pretas por cima dos dados">Original rasurado (PDF)</a>
+                  <a role="menuitem" href="<?= $eu ?>?f=orig&amp;m=tokens" title="O próprio documento, com o marcador escrito em cada barra">Original com marcadores (PDF)</a>
+                  <span class="dd-sep2" role="separator"></span>
+                  <?php endif; ?>
                   <a role="menuitem" href="<?= $eu ?>?f=pdf&amp;m=tokens">PDF com marcadores</a>
                   <a role="menuitem" href="<?= $eu ?>?f=pdf&amp;m=redact">PDF rasurado</a>
                   <a role="menuitem" href="<?= $eu ?>?f=docx&amp;m=tokens">Word com marcadores</a>
                   <a role="menuitem" href="<?= $eu ?>?f=docx&amp;m=redact">Word rasurado</a>
                   <a role="menuitem" href="<?= $eu ?>?f=txt&amp;m=tokens">Texto (.txt)</a>
-                  <p class="dd-note">Só o texto mascarado: os valores reais não entram no ficheiro.</p>
+                  <p class="dd-note">Os valores reais nunca entram no ficheiro. «Original» mantém o aspeto do documento, com barras pretas por cima dos dados (verifique antes de partilhar).</p>
                 </div>
               </details>
               <?php endif; ?>

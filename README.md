@@ -35,6 +35,24 @@ interface-ai/
     └── rotate/                    teste da rotação da chave-mestra
 ```
 
+## Alterações na v2.9.0
+
+Rasura no documento original.
+
+- No menu **Exportar**, há duas opções novas:
+  - **Original rasurado (PDF)**: o próprio documento, com o aspeto original e barras pretas por cima dos dados mascarados;
+  - **Original com marcadores (PDF)**: igual, com o marcador escrito em cada barra.
+- **Formatos aceites**:
+  - PDF: procura cada valor na camada de texto;
+  - páginas digitalizadas: OCR com caixas por palavra;
+  - imagens: tratadas como páginas digitalizadas;
+  - Word, Excel, PowerPoint, OpenDocument e RTF: convertidos em PDF pelo LibreOffice primeiro.
+- **A rasura é real**: o texto e os píxeis por baixo das barras são apagados, não ficam só tapados. Também são limpos os metadados (autor, título), anexos, ligações, JavaScript e texto escondido.
+- **Verificação**: no fim, confirma que nenhum valor ficou no texto do PDF. Se algum não for encontrado (por exemplo, dentro de uma imagem num PDF com texto, ou partido entre linhas), acrescenta uma página final de aviso, sem os valores. Verifique sempre o documento antes de o partilhar.
+- **Valores rasurados**: todas as formas vistas de cada entidade do documento. Os tipos com política «remover» ou «bloquear» levam `[REMOVIDO]` na barra.
+- **Auditoria**: fica `export_masked` com formato `original`, encontrados e em falta. Não conta como descarga do original.
+- **Serviço NLP**: rota nova `/redact`. Os valores reais chegam do PHP só para esta operação e não são guardados.
+
 ## Alterações na v2.8.0
 
 Servidor MCP (Model Context Protocol), para agentes de IA (Claude Code, Claude Desktop, outros clientes MCP) consultarem os documentos de um projeto, sempre mascarados.
@@ -778,6 +796,7 @@ BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/u
 FAKE_LOG=/tmp/anthropic.log BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/ui/ui_v25_test.py
 MAIL_LOG=/tmp/mails.jsonl BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/ui/ui_v26_test.py
 BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/extension/ext_test.py   # extensão carregada no Chromium
+BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/ui/ui_v29_test.py   # rasura no original (PDF e imagem com OCR)
 BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/mcp/mcp_test.py   # servidor MCP (HTTP direto e cliente oficial, se instalado)   # precisa de [sso_oidc] a apontar para http://127.0.0.1:9913
 FAKE_LOG=/tmp/anthropic.log BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/api/api_test.py   # modo API (HTTP direto e biblioteca openai, se instalada)
 FAKE_LOG=/tmp/anthropic.log BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/ui/ui_v23_test.py   # precisa de [openai] e [local] a apontar para http://127.0.0.1:9912/v1

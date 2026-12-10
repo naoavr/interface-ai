@@ -541,3 +541,5 @@ body.rail .navproject-sub { display: none; }
 .mcphelp { margin: 0 0 14px; padding: 10px 12px; border: 1px solid var(--line2); border-radius: var(--r); background: var(--sunken); }
 .mcphelp summary { cursor: pointer; font-weight: 600; font-size: 13.5px; }
 .mcphelp pre { white-space: pre-wrap; word-break: break-all; background: var(--ink); color: #fff; padding: 8px 10px; border-radius: 6px; margin: 6px 0 10px; }
+.dd-sep2 { display: block; height: 1px; margin: 4px 6px; background: var(--line2); }
+.docs-card .dd-menu { min-width: 260px; }

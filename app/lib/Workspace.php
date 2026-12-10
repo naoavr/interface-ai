@@ -459,15 +459,43 @@ final class Workspace
     }
 
     /** Desencripta o original para um ficheiro temporário (descarga por qualquer membro). */
-    public function decryptOriginal(int $documentId): string
+    public function decryptOriginal(int $documentId, bool $audit = true): string
     {
         $d = $this->document($documentId);
         $tmp = Storage::tempFile();
         $this->projectKey((int) $d['project_id'])->decryptFile(
             $this->app->storageDir . '/' . $d['storage_path'], $tmp, "file|{$documentId}"
         );
-        $this->app->audit($this->userId, (int) $d['project_id'], 'download', ['document_id' => $documentId]);
+        if ($audit) {
+            $this->app->audit($this->userId, (int) $d['project_id'], 'download', ['document_id' => $documentId]);
+        }
         return $tmp;
+    }
+
+    /**
+     * v2.9.0: valores reais (e todas as formas vistas) das entidades de um documento, com o
+     * marcador de cada um, para a rasura no original. Fica só em memória.
+     * @return array<int, array{value:string, label:string, type:string}>
+     */
+    public function documentSecrets(int $documentId): array
+    {
+        $d = $this->document($documentId);
+        $pid = (int) $d['project_id'];
+        $key = $this->projectKey($pid);
+        $out = [];
+        foreach ($this->db->all(
+            'SELECT e.id, e.type, e.token, e.value_enc FROM document_entities de JOIN entities e ON e.id = de.entity_id
+             WHERE de.document_id = ? AND e.project_id = ?', [$documentId, $pid]
+        ) as $e) {
+            $vals = [$key->open($e['value_enc'], "ent|{$pid}")];
+            foreach ($this->db->all('SELECT variant_enc FROM entity_variants WHERE entity_id = ?', [(int) $e['id']]) as $v) {
+                $vals[] = $key->open($v['variant_enc'], "var|{$e['id']}");
+            }
+            foreach (array_unique($vals) as $v) {
+                $out[] = ['value' => (string) $v, 'label' => (string) $e['token'], 'type' => (string) $e['type']];
+            }
+        }
+        return $out;
     }
 
     /** Números do projeto para o painel. */

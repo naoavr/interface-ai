@@ -1,8 +1,9 @@
 """
-IDDMask NLP Service v2.1.0 — testes
+IDDMask NLP Service v2.9.0 — testes
 Correr:  SPACY_MODEL=pt_core_news_sm SERVICE_TOKEN=teste pytest -q
 """
 import io
+import json
 import os
 import shutil
 import subprocess
@@ -287,3 +288,28 @@ def test_secrets():
     # dois segredos que só diferem nas maiúsculas não se juntam
     a, b = detect(["password: AbcDef123", "password: abcdef123"], types=["SEGREDO"])
     assert a[0]["normalized"] != b[0]["normalized"]
+
+
+def test_redact_original_text_and_scan():
+    import fitz
+    d = fitz.open(); p = d.new_page()
+    p.insert_text((72, 100), "Contrato entre Marta Sousa Pinto, NIF 123 456 789.", fontsize=11)
+    d.set_metadata({"author": "Marta Sousa Pinto"})
+    pdf = d.tobytes()
+    items = json.dumps([{"value": "Marta Sousa Pinto", "label": "[PESSOA_1]"}, {"value": "123 456 789", "label": "[NIF_1]"},
+                        {"value": "Não Existe", "label": "[X_1]"}])
+    client = TestClient(app)
+    r = client.post("/redact", headers=H, files={"file": ("c.pdf", pdf, "application/pdf")}, data={"items": items, "mode": "tokens"})
+    assert r.status_code == 200 and r.headers["x-redact-found"] == "2" and r.headers["x-redact-missing"] == "1"
+    out = fitz.open("pdf", r.content)
+    txt = "".join(pg.get_text() for pg in out)
+    assert "Marta" not in txt and "123 456 789" not in txt and "[PESSOA_1]" in txt and "Aviso do IDDMask" in txt
+    assert "Marta" not in (out.metadata.get("author") or "")
+    # digitalizado (só imagem): OCR com caixas por palavra
+    if shutil.which("tesseract"):
+        pix = d[0].get_pixmap(dpi=200)
+        s = fitz.open(); sp = s.new_page(width=d[0].rect.width, height=d[0].rect.height); sp.insert_image(sp.rect, pixmap=pix)
+        r = client.post("/redact", headers=H, files={"file": ("s.pdf", s.tobytes(), "application/pdf")},
+                        data={"items": items, "mode": "redact"})
+        assert r.status_code == 200 and r.headers["x-redact-found"] == "2"
+    assert client.post("/redact", headers=H, files={"file": ("c.pdf", pdf, "application/pdf")}, data={"items": "x", "mode": "redact"}).status_code == 422

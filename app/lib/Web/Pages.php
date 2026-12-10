@@ -591,8 +591,12 @@ final class Pages
         }
         $f = Http::str('f', 'pdf');
         $m = Http::str('m', 'tokens');
-        if (!in_array($f, ['pdf', 'docx', 'txt'], true) || !in_array($m, ['tokens', 'redact'], true)) {
+        if (!in_array($f, ['pdf', 'docx', 'txt', 'orig'], true) || !in_array($m, ['tokens', 'redact'], true)) {
             throw new NotFound('Formato');
+        }
+        if ($f === 'orig') {
+            $this->exportOriginalRedacted($me, $ws, $doc, $m);
+            return;
         }
         $pages = [];
         foreach ($this->app->db->all('SELECT page_no, text_masked FROM document_pages WHERE document_id = ? ORDER BY page_no', [$did]) as $p) {
@@ -611,6 +615,44 @@ final class Pages
         header("Content-Disposition: attachment; filename=\"{$ascii}\"; filename*=UTF-8''" . rawurlencode($name));
         header('Cache-Control: no-store');
         echo $bytes;
+        exit;
+    }
+
+    /**
+     * v2.9.0: o documento ORIGINAL (convertido em PDF se preciso) com barras pretas por cima dos dados
+     * mascarados; m=tokens escreve o marcador na barra. Tipos com política "remover"/"bloquear" ficam [REMOVIDO].
+     */
+    private function exportOriginalRedacted(array $me, \IDDMask\Workspace $ws, array $doc, string $m): void
+    {
+        $did = (int) $doc['id'];
+        $project = $ws->project((int) $doc['project_id']);
+        $pol = \IDDMask\Policies::of($project);
+        $items = [];
+        foreach ($ws->documentSecrets($did) as $s) {
+            $gone = in_array($pol[$s['type']] ?? 'mask', ['remove', 'block'], true);
+            $items[] = ['value' => $s['value'], 'label' => $gone ? \IDDMask\Policies::REMOVED : $s['label']];
+        }
+        $tmp = $ws->decryptOriginal($did, false);
+        session_write_close();
+        try {
+            $r = $this->app->nlp()->redactOriginal($tmp, (string) $doc['original_name'], $items, $m);
+        } finally {
+            @unlink($tmp);
+            foreach ($items as &$it) {
+                sodium_memzero($it['value']);
+            }
+        }
+        $this->app->audit($me['id'], (int) $doc['project_id'], 'export_masked',
+            ['document_id' => $did, 'format' => 'original', 'mode' => $m, 'found' => $r['found'], 'missing' => $r['missing']]);
+        $base = preg_replace('/\.[A-Za-z0-9]{1,5}$/', '', $doc['original_name']) ?: 'documento';
+        $name = $base . ($m === 'redact' ? '-rasurado' : '-marcadores') . '-original.pdf';
+        $ascii = preg_replace('/[^A-Za-z0-9._-]+/', '_', $name) ?: 'documento.pdf';
+        header('Content-Type: application/pdf');
+        header('Content-Length: ' . strlen($r['pdf']));
+        header("Content-Disposition: attachment; filename=\"{$ascii}\"; filename*=UTF-8''" . rawurlencode($name));
+        header('Cache-Control: no-store');
+        header('X-Redact-Missing: ' . $r['missing']);
+        echo $r['pdf'];
         exit;
     }
 

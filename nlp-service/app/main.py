@@ -15,7 +15,9 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import os
+import shutil
 import tempfile
 from contextlib import asynccontextmanager
 
@@ -194,6 +196,47 @@ def render(body: RenderIn):
              "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
              "txt": "text/plain; charset=utf-8"}[body.format]
     return Response(content=fn(body.title, body.pages, body.mode), media_type=media)
+
+
+@app.post("/redact", dependencies=[Depends(require_token)])
+def redact_original(file: UploadFile = File(...), items: str = Form(...), mode: str = Form("redact")):
+    """v2.9.0: PDF com o aspeto do original e barras pretas por cima dos valores indicados."""
+    from . import redact as rd
+    if mode not in ("redact", "tokens"):
+        raise HTTPException(422, "mode deve ser redact ou tokens.")
+    try:
+        lst = json.loads(items)
+        assert isinstance(lst, list) and all(isinstance(i, dict) and "value" in i for i in lst)
+    except Exception:
+        raise HTTPException(422, "items inválido.")
+    limit = config.MAX_UPLOAD_MB * 1024 * 1024
+    fd, tmp = tempfile.mkstemp(prefix="iddmask_rd_")
+    work = None
+    try:
+        with os.fdopen(fd, "wb") as out:
+            size = 0
+            while True:
+                block = file.file.read(1024 * 1024)
+                if not block:
+                    break
+                size += len(block)
+                if size > limit:
+                    raise HTTPException(413, f"Ficheiro excede {config.MAX_UPLOAD_MB} MB.")
+                out.write(block)
+        try:
+            pdf, work = rd.to_pdf(tmp, file.filename or "documento.pdf")
+            data, found, missing = rd.redact(pdf, lst, mode)
+        except rd.ExtractError as e:
+            raise HTTPException(422, str(e))
+        return Response(content=data, media_type="application/pdf",
+                        headers={"X-Redact-Found": str(found), "X-Redact-Missing": str(missing)})
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        if work:
+            shutil.rmtree(work, ignore_errors=True)
 
 
 @app.post("/chunk", dependencies=[Depends(require_token)])

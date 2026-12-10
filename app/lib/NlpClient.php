@@ -102,6 +102,51 @@ final class NlpClient
         return (string) $res;
     }
 
+    /**
+     * v2.9.0: PDF com o aspeto do original e barras pretas por cima dos valores.
+     * @param array<int, array{value:string, label:string}> $items
+     * @return array{pdf:string, found:int, missing:int}
+     */
+    public function redactOriginal(string $file, string $filename, array $items, string $mode): array
+    {
+        $ch = curl_init($this->url . '/redact');
+        $hdr = [];
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_POST => true,
+            CURLOPT_POSTFIELDS => [
+                'file' => new \CURLFile($file, 'application/octet-stream', $filename),
+                'items' => json_encode(array_values($items), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+                'mode' => $mode,
+            ],
+            CURLOPT_HTTPHEADER => ['X-Service-Token: ' . $this->token],
+            CURLOPT_TIMEOUT => 900,
+            CURLOPT_CONNECTTIMEOUT => 5,
+            CURLOPT_HEADERFUNCTION => static function ($ch, string $h) use (&$hdr) {
+                if (preg_match('/^(X-Redact-\w+):\s*(\d+)/i', $h, $m)) {
+                    $hdr[strtolower($m[1])] = (int) $m[2];
+                }
+                return strlen($h);
+            },
+        ]);
+        $res = curl_exec($ch);
+        $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $err = curl_error($ch);
+        curl_close($ch);
+        if ($res === false) {
+            throw new \RuntimeException("Serviço NLP inacessível ({$this->url}): {$err}");
+        }
+        if ($status !== 200) {
+            $data = json_decode((string) $res, true);
+            $detail = is_array($data) && is_string($data['detail'] ?? null) ? $data['detail'] : substr((string) $res, 0, 300);
+            if (in_array($status, [413, 422], true)) {
+                throw new UserError($detail);
+            }
+            throw new \RuntimeException("Serviço NLP /redact: HTTP {$status} {$detail}");
+        }
+        return ['pdf' => (string) $res, 'found' => $hdr['x-redact-found'] ?? 0, 'missing' => $hdr['x-redact-missing'] ?? 0];
+    }
+
     private function call(string $path, array $body, bool $json, int $timeout = 120): array
     {
         $ch = curl_init($this->url . $path);
