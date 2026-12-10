@@ -19,6 +19,7 @@ namespace IDDMask\Web;
 use IDDMask\ApiTokens;
 use IDDMask\App;
 use IDDMask\NotFound;
+use IDDMask\Policies;
 use IDDMask\Pricing;
 use IDDMask\Providers;
 use IDDMask\StreamUnmasker;
@@ -141,11 +142,23 @@ final class Api
         while ($messages && $messages[0]['role'] !== 'user') {
             array_shift($messages);      // a API da Anthropic exige começar pelo utilizador
         }
+        // políticas por tipo (v2.5.0): "bloquear" recusa; "avisar" não pode pedir confirmação na API, fica na auditoria
+        $policies = Policies::of($project);
+        $all = implode("\n", array_map(static fn($b) => $b['text'], array_merge($system, array_map(static fn($m) => $m['content'][0], $messages))));
+        $hit = Policies::check($all, $policies);
+        if ($hit['block']) {
+            $this->error(400, 'Este projeto não permite enviar à IA: ' . Policies::labels($hit['block']) . '.', 'policy_blocked');
+            return;
+        }
+        if ($hit['warn']) {
+            $this->app->audit($uid, $pid, 'policy_warn_api', ['types' => $hit['warn']]);
+        }
         $max = (int) ($req['max_completion_tokens'] ?? $req['max_tokens'] ?? $this->app->config->int('anthropic', 'max_tokens', 4096));
         $payload = ['model' => $model, 'max_tokens' => max(1, min($max, 64000)), 'messages' => $messages];
         if ($system) {
             $payload['system'] = $system;
         }
+        $payload = Policies::applyPayload($payload, $policies);
 
         $key = $this->app->users()->resolveApiKey($uid, true, $provider);
         $client = $this->app->llm($provider);

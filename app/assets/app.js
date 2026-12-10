@@ -277,7 +277,28 @@
         err.textContent = msg;
         btn.disabled = false;
       };
+      var flag = ask.querySelector('.js-confirm-flag');
       var done = function (j) {
+        if (j.warn) {
+          // v2.5.0: política "avisar": confirmar antes de enviar
+          w.remove(); u.remove();
+          btn.disabled = false;
+          err.textContent = '';
+          var box = document.createElement('span');
+          box.className = 'askwarn';
+          var t = document.createElement('span');
+          t.textContent = j.warn;
+          var yes = document.createElement('button');
+          yes.type = 'button'; yes.className = 'btn sm primary'; yes.textContent = 'Enviar mesmo assim';
+          var no = document.createElement('button');
+          no.type = 'button'; no.className = 'btn sm'; no.textContent = 'Cancelar';
+          yes.addEventListener('click', function () { if (flag) { flag.value = '1'; } err.textContent = ''; ask.requestSubmit(); });
+          no.addEventListener('click', function () { err.textContent = ''; ta.focus(); });
+          box.appendChild(t); box.appendChild(yes); box.appendChild(no);
+          err.appendChild(box);
+          return;
+        }
+        if (flag) { flag.value = '0'; }
         if (j.error) { fail(j.error); return; }
         window.location.href = '/p/' + ask.getAttribute('data-pid') + '/chat?c=' + j.conversation_id;
       };

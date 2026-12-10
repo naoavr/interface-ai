@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =====================================================================
-# IDDMask v1.4.0 — atualizações a partir do GitHub (só versões marcadas vX.Y.Z)
+# IDDMask v2.5.0 — atualizações a partir do GitHub (só versões marcadas vX.Y.Z)
 #
 # Corre como root, chamado pelo systemd:
 #   iddmask-update.path   -> quando a Administração pede algo (verificar / atualizar)
@@ -47,6 +47,13 @@ fi
 export GIT_TERMINAL_PROMPT=0
 
 log() { printf '[%s] %s\n' "$(date -u '+%Y-%m-%d %H:%M:%S')" "$*" >> "$LOG"; }
+
+# v2.5.0: corrido à mão num terminal, mostra o progresso (o registo continua a ir para update.log)
+if [ -t 1 ] && [ -z "${IDDM_QUIET:-}" ]; then
+  tail -n 0 -F "$LOG" 2>/dev/null &
+  TAIL_PID=$!
+  trap 'sleep 0.5; kill "$TAIL_PID" 2>/dev/null || true' EXIT
+fi
 
 # grava um ficheiro JSON de estado de forma atómica (root:iddmask 0640)
 write_json() {

@@ -409,8 +409,8 @@ try {
             break;
 
         case 'ask':
-            need($pos, 3, 'ask <email> <projeto> "pergunta" [--folder=<id>] [--conv=<id>]');
-            $opt = [];
+            need($pos, 3, 'ask <email> <projeto> "pergunta" [--folder=<id>] [--conv=<id>] [--confirm]');
+            $opt = ['confirm' => isset($flags['confirm'])];
             if (isset($flags['folder'])) {
                 $opt['folder_id'] = (int) $flags['folder'];
             }
@@ -464,7 +464,7 @@ try {
             preg_match('#/\*\*(.*?)\*/#s', $doc, $m);
             out(preg_replace('/^\s*\* ?/m', '', trim($m[1] ?? '')));
     }
-} catch (UserError | NotFound $e) {
+} catch (UserError | NotFound | \IDDMask\PolicyWarning $e) {
     fail($e->getMessage());
 } catch (\Throwable $e) {
     fail(get_class($e) . ': ' . $e->getMessage(), 2);

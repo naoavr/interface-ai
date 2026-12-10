@@ -169,7 +169,7 @@ final class Workspace
         $allowed = [
             'name' => 's', 'description' => 's', 'instructions' => 's', 'default_model' => 's', 'batch_model' => 's',
             'review_required' => 'b', 'llm_check' => 'b', 'cache_ttl' => 'ttl', 'full_doc_words' => 'i',
-            'chunk_words' => 'i', 'chunk_overlap' => 'i', 'min_score' => 'f', 'mask_types' => 'types',
+            'chunk_words' => 'i', 'chunk_overlap' => 'i', 'min_score' => 'f', 'mask_types' => 'types', 'policies' => 'policies',
         ];
         $sets = [];
         $vals = [];
@@ -182,6 +182,9 @@ final class Workspace
                 case 'i': $v = max(0, (int) $v); break;
                 case 'f': $v = max(0.0, min(1.0, (float) $v)); break;
                 case 'ttl': $v = $v === '1h' ? '1h' : '5m'; break;
+                case 'policies':
+                    $v = Policies::clean((array) $v);
+                    break;
                 case 'types':
                     $v = $v === null ? null : json_encode(array_values(array_intersect(Text::TYPES, (array) $v)));
                     break;

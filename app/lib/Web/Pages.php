@@ -430,6 +430,7 @@ final class Pages
                 'cache_ttl' => Http::str('cache_ttl'),
                 'full_doc_words' => Http::int('full_doc_words', 30000),
                 'mask_types' => $types ?: null,
+                'policies' => (array) ($_POST['pol'] ?? []),
             ]);
             return 'Definições guardadas.';
         }, "/p/{$pid}/settings");
@@ -770,7 +771,7 @@ final class Pages
             }
         };
 
-        $opt = ['tick' => $tick];
+        $opt = ['tick' => $tick, 'confirm' => Http::str('confirm') === '1'];
         if ($sse) {
             $opt['on_text'] = static function (string $t) use ($send, &$last) {
                 $send('delta', ['text' => $t]);
@@ -803,6 +804,8 @@ final class Pages
                 'usage' => $r['usage'],
                 'cost_usd' => $r['cost_usd'],
             ];
+        } catch (\IDDMask\PolicyWarning $e) {
+            $out = ['warn' => $e->getMessage()];
         } catch (UserError | NotFound $e) {
             $out = ['error' => $e->getMessage()];
         } catch (\Throwable $e) {
@@ -810,7 +813,7 @@ final class Pages
             $out = ['error' => 'Erro interno ao contactar a IA. Tente novamente.'];
         }
         if ($sse) {
-            $send(isset($out['error']) ? 'error' : 'done', $out);
+            $send(isset($out['error']) || isset($out['warn']) ? 'error' : 'done', $out);
         } else {
             echo json_encode($out, JSON_UNESCAPED_UNICODE);
         }

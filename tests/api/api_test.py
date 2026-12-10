@@ -99,6 +99,10 @@ try:
 except ImportError:
     print("  (biblioteca openai não instalada: verificações ignoradas)")
 
+php('$a->db->run("UPDATE projects SET policies = \'{\\"NIF\\":\\"block\\"}\' WHERE id = ?", [(int) $argv[1]]);', pid)
+s, r = call("POST", "/v1/chat/completions", token, {"messages": [{"role": "user", "content": "O NIF 123456789 é de quem?"}]})
+check("política bloquear: 400 policy_blocked", s == 400 and r["error"]["code"] == "policy_blocked")
+php('$a->db->run("UPDATE projects SET policies = NULL WHERE id = ?", [(int) $argv[1]]);', pid)
 n = php('echo $a->db->value("SELECT COUNT(*) FROM api_usage WHERE kind = \'api\'");')
 check("consumo registado como API (%s pedidos)" % n, int(n or 0) >= 3)
 check("auditoria api_request", int(php('echo $a->db->value("SELECT COUNT(*) FROM audit_log WHERE action = \'api_request\'");') or 0) >= 3)

@@ -111,7 +111,7 @@ TXT;
         $cc = ['type' => 'ephemeral', 'ttl' => '1h']; // a mesma instrução em todos os pedidos -> cache partilhada
         $requests = [];
         foreach ($docIds as $id) {
-            $text = $this->documentText($id);
+            $text = Policies::apply($this->documentText($id), Policies::of($project));
             $requests[] = [
                 'custom_id' => 'd' . $id,
                 'params' => [

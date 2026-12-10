@@ -90,6 +90,19 @@ TXT;
         // ---------------- mascarar a pergunta ----------------
         $qMasked = $masker->maskText($question);
 
+        // ---------------- políticas por tipo (v2.5.0) ----------------
+        $policies = Policies::of($project);
+        $hit = Policies::check($qMasked, $policies);
+        if ($hit['block']) {
+            throw new UserError('Este projeto não permite enviar à IA: ' . Policies::labels($hit['block']) . '. Retire esses dados da pergunta.');
+        }
+        if ($hit['warn'] && empty($opt['confirm'])) {
+            throw new PolicyWarning('A pergunta contém ' . Policies::labels($hit['warn']) . '. Vai sair mascarado, mas este projeto pede confirmação antes de enviar.');
+        }
+        if ($hit['warn']) {
+            $this->app->audit($this->ws->userId, $projectId, 'policy_warn_confirmed', ['types' => $hit['warn']]);
+        }
+
         if ($conv === null) {
             $convId = $this->db->insert(
                 'INSERT INTO conversations (project_id, user_id, title, scope) VALUES (?, ?, ?, ?)',
@@ -178,6 +191,8 @@ TXT;
             'system' => $system,
             'messages' => $messages,
         ];
+
+        $payload = Policies::applyPayload($payload, $policies);
 
         // ---------------- cache local ----------------
         $cacheKey = hash('sha256', json_encode($payload, JSON_UNESCAPED_UNICODE), true);
@@ -327,10 +342,12 @@ TXT;
     /** Resume mensagens antigas com o modelo rápido; devolve o resumo novo ou null se falhar. */
     private function summarize(int $projectId, int $convId, string $previous, array $old, string $chatModel = ''): ?string
     {
+        $project = $this->ws->project($projectId);
         $text = ($previous !== '' ? "Resumo anterior:\n{$previous}\n\n" : '') . "Mensagens a resumir:\n";
         foreach ($old as $m) {
             $text .= ($m['role'] === 'user' ? 'Utilizador: ' : 'Assistente: ') . $m['content_masked'] . "\n\n";
         }
+        $text = Policies::apply($text, Policies::of($project));
         // v2.3.0: resume com o modelo rápido da Anthropic se a conversa for na Anthropic; senão com o próprio modelo
         $provider = $chatModel !== '' ? Providers::of($this->db, $chatModel) : 'anthropic';
         $model = $provider === 'anthropic' ? $this->app->config->str('models', 'fast', 'claude-haiku-5-5') : $chatModel;

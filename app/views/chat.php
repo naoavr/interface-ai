@@ -106,6 +106,7 @@ $modeLabel = ['full' => 'documentos inteiros (em cache)', 'search' => 'excertos 
       <form class="js-ask" method="post" action="/p/<?= $pid ?>/ask" data-pid="<?= $pid ?>">
         <input type="hidden" name="_csrf" value="<?= V::e($csrf) ?>">
         <input type="hidden" name="conversation_id" value="<?= $cid ?>">
+        <input type="hidden" name="confirm" value="0" class="js-confirm-flag">
         <label class="sr" for="q">Pergunta</label>
         <textarea id="q" name="question" rows="2" required placeholder="Pergunte algo sobre os documentos…"></textarea>
         <?php if (!$conv && $selDocs): ?>

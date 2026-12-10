@@ -276,6 +276,25 @@ else
   echo "  (sem [openai]/[local] no app.ini de teste: secção ignorada)"
 fi
 
+echo "== v2.5.0: políticas por tipo"
+SQLP() { php -r 'require "'"${ROOT}"'/app/lib/bootstrap.php"; $a = IDDMask\App::boot(); $a->db->run($argv[1]);' "$1"; }
+PP=$($C project:add ana@teste.pt "Projeto políticas" --no-review | grep -o '[0-9]\+')
+$C doc:add ana@teste.pt "$PP" "$TMP/A/Contratos/2026/contrato.txt" >/dev/null; $C worker --once >/dev/null
+SQLP "UPDATE projects SET policies = '{\"NIF\":\"remove\",\"TELEFONE\":\"warn\",\"IBAN\":\"block\"}' WHERE id = $PP"
+: > "$FAKE_LOG"
+OUT=$($C ask ana@teste.pt "$PP" "Políticas: quem são as partes do contrato?" 2>&1)
+expect "pergunta sem dados vigiados passa" "$OUT" "Resposta de teste"
+expect "NIF removido do documento enviado" "$(grep -c -E 'NIF_[0-9]' "$FAKE_LOG")$(grep -c 'REMOVIDO' "$FAKE_LOG")" "^0[1-9]"
+expect "IBAN (bloqueado) removido do documento enviado" "$(grep -c -E 'IBAN_[0-9]' "$FAKE_LOG")" "^0$"
+expect "nome continua mascarado (não removido)" "$(grep -c 'PESSOA_' "$FAKE_LOG")" "^[1-9]"
+expect "pergunta com IBAN recusada" "$($C ask ana@teste.pt "$PP" "Paguei para PT50 0002 0123 1234 5678 9015 4?" 2>&1)" "não permite enviar"
+NC=$(DB "SELECT COUNT(*) FROM conversations WHERE project_id = $PP")
+expect "pergunta com telemóvel pede confirmação" "$($C ask ana@teste.pt "$PP" "Liguei para o 912 345 678, quem é?" 2>&1)" "pede confirmação"
+expect "sem conversa criada ao avisar" "$(DB "SELECT COUNT(*) FROM conversations WHERE project_id = $PP")" "^${NC}$"
+expect "confirmada, a pergunta segue (mascarada)" "$($C ask ana@teste.pt "$PP" "Liguei para o 912 345 678, quem é?" --confirm 2>&1)" "TELEFONE_"
+expect "confirmação na auditoria" "$(DB "SELECT COUNT(*) FROM audit_log WHERE action = 'policy_warn_confirmed' AND project_id = $PP")" "^1$"
+expect "valores reais nunca saem" "$(grep -c -E '912 345 678|123456789|PT50 0002' "$FAKE_LOG")" "^0$"
+
 echo "== apagar conta"
 expect "conta do Bruno apagada" "$($C user:delete bruno@teste.pt --yes)" "apagada"
 expect "projeto da Ana intacto" "$($C doc:list ana@teste.pt "$PA" | grep -c ready)" "3"

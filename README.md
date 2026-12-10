@@ -35,6 +35,19 @@ interface-ai/
     └── rotate/                    teste da rotação da chave-mestra
 ```
 
+## Alterações na v2.5.0
+
+Políticas por tipo de dado, por projeto: em **Definições › O que mascarar e o que pode sair**, cada tipo tem uma ação.
+
+- **Mascarar** (por omissão): sai como marcador reversível, como até agora.
+- **Remover**: sai como `[REMOVIDO]`. A IA não sabe o valor nem se dois valores são o mesmo. Serve para dados que a IA não precisa de distinguir (segredos, cartões).
+- **Avisar**: se aparecer na pergunta, pede confirmação antes de enviar («Enviar mesmo assim»). O valor sai mascarado e a confirmação fica na auditoria. No modo API não há confirmação: o pedido segue e fica registado.
+- **Bloquear**: uma pergunta ou um pedido à API com este tipo é recusado. Nos documentos, o valor sai como `[REMOVIDO]`.
+- As políticas aplicam-se a tudo o que sai do servidor: perguntas, documentos e excertos, histórico, resumos, análise em massa e modo API. O que fica guardado localmente não muda.
+- Linha de comandos: `ask … --confirm`.
+- `update.sh`: corrido à mão num terminal, mostra o progresso. O registo continua em `/var/lib/iddmask-update/update.log`.
+- Migração 2.5.0: `projects.policies`.
+
 ## Alterações na v2.4.1
 
 - A barra lateral fica sempre aberta, também na página das conversas (antes encolhia para só ícones).
@@ -701,6 +714,7 @@ FAKE_LOG=/tmp/anthropic.log BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/camin
 BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/ui/ui_v21_test.py
 BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/ui/ui_v22_test.py
 BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/ui/ui_v24_test.py
+FAKE_LOG=/tmp/anthropic.log BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/ui/ui_v25_test.py
 FAKE_LOG=/tmp/anthropic.log BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/api/api_test.py   # modo API (HTTP direto e biblioteca openai, se instalada)
 FAKE_LOG=/tmp/anthropic.log BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/ui/ui_v23_test.py   # precisa de [openai] e [local] a apontar para http://127.0.0.1:9912/v1
 ```

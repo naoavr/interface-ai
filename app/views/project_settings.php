@@ -82,14 +82,35 @@ $active = $types ?: $defaultTypes;
     </section>
 
     <section class="card span2">
-      <div class="card-h"><h2>O que mascarar</h2></div>
+      <div class="card-h"><h2>O que mascarar e o que pode sair</h2></div>
+      <?php $pol = \IDDMask\Policies::of($project); ?>
+      <div class="tbl-wrap">
+        <table class="tbl typestbl">
+          <thead><tr><th>Tipo de dado</th><th>Detetar</th><th>Ao enviar à IA</th><th>Tipo de dado</th><th>Detetar</th><th>Ao enviar à IA</th></tr></thead>
+          <tbody>
+          <?php $list = array_values(array_filter(Text::TYPES, static fn($t) => $t !== 'TERMO')); $half = (int) ceil(count($list) / 2);
+          for ($i = 0; $i < $half; $i++): ?>
+            <tr>
+            <?php foreach ([$list[$i], $list[$i + $half] ?? null] as $t): if ($t === null) { echo '<td></td><td></td><td></td>'; continue; } ?>
+              <td class="name"><?= V::e(V::TYPES[$t]) ?></td>
+              <td><label class="check"><input type="checkbox" name="types[]" value="<?= $t ?>" <?= in_array($t, $active, true) ? 'checked' : '' ?> aria-label="Detetar <?= V::e(V::TYPES[$t]) ?>"></label></td>
+              <td><select name="pol[<?= $t ?>]" aria-label="Política para <?= V::e(V::TYPES[$t]) ?>">
+                <?php foreach (\IDDMask\Policies::ACTIONS as $a => $lbl): ?><option value="<?= $a ?>" <?= ($pol[$t] ?? 'mask') === $a ? 'selected' : '' ?>><?= V::e($lbl) ?></option><?php endforeach; ?>
+              </select></td>
+            <?php endforeach; ?>
+            </tr>
+          <?php endfor; ?>
+          </tbody>
+        </table>
+      </div>
       <div class="card-b">
-        <div class="typesgrid">
-          <?php foreach (Text::TYPES as $t): if ($t === 'TERMO') { continue; } ?>
-            <label class="check"><input type="checkbox" name="types[]" value="<?= $t ?>" <?= in_array($t, $active, true) ? 'checked' : '' ?>> <?= V::e(V::TYPES[$t]) ?></label>
-          <?php endforeach; ?>
-        </div>
-        <p class="muted small">Organizações e locais estão desligados por omissão porque retiram contexto útil (ex.: «Autoridade Tributária», «Aveiro»). As alterações aplicam-se aos documentos enviados a partir de agora; para as aplicar aos que já existem, use «Reprocessar documentos» abaixo. Termos específicos: use as <a href="/rules">regras</a>.</p>
+        <dl class="polhelp">
+          <dt>Mascarar</dt><dd>sai como marcador reversível (<span class="tok">[NIF_1]</span>); a resposta volta com o valor real.</dd>
+          <dt>Remover</dt><dd>sai como [REMOVIDO]: a IA não sabe o valor nem se dois são o mesmo. Para dados que a IA não precisa de distinguir (segredos, cartões).</dd>
+          <dt>Avisar</dt><dd>se aparecer na pergunta, pede confirmação antes de enviar (sai mascarado).</dd>
+          <dt>Bloquear</dt><dd>uma pergunta com este dado é recusada; nos documentos sai como [REMOVIDO].</dd>
+        </dl>
+        <p class="muted small">Organizações e locais estão desligados por omissão porque retiram contexto útil (ex.: «Autoridade Tributária», «Aveiro»). A deteção aplica-se aos documentos enviados a partir de agora (para os que já existem, use «Reprocessar documentos» abaixo); as políticas aplicam-se logo a tudo o que sair. Termos específicos: use as <a href="/rules">regras</a>.</p>
         <div class="actions form-end"><button class="btn primary" type="submit">Guardar definições</button></div>
       </div>
     </section>
