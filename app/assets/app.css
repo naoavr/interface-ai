@@ -526,3 +526,14 @@ body.rail .navproject-sub { display: none; }
 .askwarn span { flex: 1 1 300px; }
 .askwarn > span { flex: 1 1 220px; }
 .askwarn > button { flex: none; }
+/* v2.6.0 — auditoria, alertas, entrada única */
+.auditfilter { grid-template-columns: repeat(3, minmax(0, 1fr)) 150px 150px auto; }
+.audittbl td.detail { max-width: 420px; white-space: normal; overflow-wrap: anywhere; color: var(--muted); }
+.nowrap { white-space: nowrap; }
+.pager { justify-content: flex-end; }
+.alertgrid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px 16px; }
+.sso { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
+.sso-or { display: flex; align-items: center; gap: 10px; color: var(--faint); font-size: 13px; }
+.sso-or::before, .sso-or::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+@media (max-width: 1100px) { .auditfilter, .alertgrid { grid-template-columns: 1fr 1fr; } }
+.alertgrid { align-items: end; }

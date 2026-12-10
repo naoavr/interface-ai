@@ -35,6 +35,27 @@ interface-ai/
     └── rotate/                    teste da rotação da chave-mestra
 ```
 
+## Alterações na v2.6.0
+
+Auditoria, alertas e entrada única.
+
+- **Auditoria** (Administração › Auditoria e alertas): o registo de tudo o que acontece na plataforma, com filtros por pessoa, projeto, ação e datas, paginação e **exportação em CSV** com os mesmos filtros (separador `;`, UTF-8, até 100 000 linhas). Mostra só metadados, nunca o conteúdo dos documentos nem os valores mascarados. A exportação fica ela própria registada.
+- **Alertas**: dispara um alerta quando a mesma pessoa chega a um limite numa hora. Os limites configuram-se por tipo (0 = desligado):
+  - descargas de originais;
+  - exportações;
+  - pedidos pela API;
+  - entradas falhadas (sem conta, conta por IP);
+  - dados vigiados pelas políticas.
+  O alerta é enviado por email aos destinatários configurados (ou a todos os administradores) e fica listado na página. Há no máximo um alerta por tipo e pessoa por hora, e nunca impede a ação.
+- **Entrada única (SSO)** por OpenID Connect, com Microsoft 365 / Entra ID, Google ou outro fornecedor (Keycloak, Authentik, Okta…). Configura-se em `app.ini`, nas secções `[sso_microsoft]`, `[sso_google]` e `[sso_oidc]`, com `issuer`, `client_id`, `client_secret`, `allowed_domains`, `auto_create` e `skip_2fa`.
+  - O endereço de retorno a registar no fornecedor é `<base_url>/login/sso/<nome>/callback`. É preciso ter `[web] base_url` configurado.
+  - Usa código de autorização com PKCE, `state` e `nonce`, e valida `iss`, `aud`, `exp` e `nonce`.
+  - A conta é encontrada pelo email verificado e fica ligada ao `sub` com que entrou.
+  - Com `auto_create = 1`, a conta é criada na primeira entrada, só para os domínios em `allowed_domains` (se a lista existir).
+  - Com `skip_2fa = 1` (por omissão), a verificação em dois passos fica a cargo do fornecedor.
+  - Para a Microsoft, use o issuer do seu tenant: `https://login.microsoftonline.com/<id do tenant>/v2.0`.
+- Migração 2.6.0: tabela `alerts`, `users.sso_provider` e `users.sso_subject`, limites por omissão. O instalador acrescenta as secções `[sso_*]` vazias.
+
 ## Alterações na v2.5.0
 
 Políticas por tipo de dado, por projeto: em **Definições › O que mascarar e o que pode sair**, cada tipo tem uma ação.
@@ -715,6 +736,7 @@ BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/u
 BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/ui/ui_v22_test.py
 BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/ui/ui_v24_test.py
 FAKE_LOG=/tmp/anthropic.log BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/ui/ui_v25_test.py
+MAIL_LOG=/tmp/mails.jsonl BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/ui/ui_v26_test.py   # precisa de [sso_oidc] a apontar para http://127.0.0.1:9913
 FAKE_LOG=/tmp/anthropic.log BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/api/api_test.py   # modo API (HTTP direto e biblioteca openai, se instalada)
 FAKE_LOG=/tmp/anthropic.log BASE_URL=http://127.0.0.1:8080 IDDMASK_CONFIG=/caminho/teste.ini python3 tests/ui/ui_v23_test.py   # precisa de [openai] e [local] a apontar para http://127.0.0.1:9912/v1
 ```

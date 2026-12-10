@@ -93,6 +93,14 @@ final class App
             'INSERT INTO audit_log (user_id, project_id, action, detail, ip) VALUES (?, ?, ?, ?, ?)',
             [$userId, $projectId, $action, $detail ? json_encode($detail, JSON_UNESCAPED_UNICODE) : null, $ip]
         );
+        // v2.6.0: alertas (nunca impedem a ação)
+        if (Alerts::ruleFor($action) !== null) {
+            try {
+                (new Alerts($this))->onAudit($userId, $projectId, $action, $ip);
+            } catch (\Throwable $e) {
+                error_log('IDDMask alertas: ' . $e->getMessage());
+            }
+        }
     }
 
     public function setting(string $k, string $default = ''): string

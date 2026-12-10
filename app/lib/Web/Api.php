@@ -147,6 +147,7 @@ final class Api
         $all = implode("\n", array_map(static fn($b) => $b['text'], array_merge($system, array_map(static fn($m) => $m['content'][0], $messages))));
         $hit = Policies::check($all, $policies);
         if ($hit['block']) {
+            $this->app->audit($uid, $pid, 'policy_blocked', ['types' => $hit['block'], 'via' => 'api']);
             $this->error(400, 'Este projeto não permite enviar à IA: ' . Policies::labels($hit['block']) . '.', 'policy_blocked');
             return;
         }

@@ -187,6 +187,16 @@ final class Http
             || ($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '') === 'fetch';
     }
 
+    /** v2.6.0: só para o fornecedor de identidade da entrada única (endereço vindo do issuer configurado). */
+    public static function redirectExternal(string $url): void
+    {
+        if (!preg_match('#^https?://[^\s]+$#', $url)) {
+            self::redirect('/login');
+        }
+        header('Location: ' . $url, true, 303);
+        exit;
+    }
+
     public static function redirect(string $to): void
     {
         // só caminhos locais (evita redirecionamentos abertos)

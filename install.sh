@@ -24,7 +24,7 @@
 # =====================================================================
 set -euo pipefail
 
-IDD_VERSION="2.5.0"
+IDD_VERSION="2.6.0"
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 APP_USER="iddmask"
@@ -454,6 +454,21 @@ fi
 if ! grep -q '^\[web\]' "$APP_INI"; then
   { echo; echo "[web]"; echo "; endereço público (o do túnel Cloudflare): usado nas ligações dos emails"; echo "base_url ="; } >> "$APP_INI"
 fi
+# v2.6.0: entrada única por OpenID Connect (desligada até haver issuer e client_id)
+for SEC in microsoft google oidc; do
+  if ! grep -q "^\[sso_${SEC}\]" "$APP_INI"; then
+    case "$SEC" in
+      microsoft) HINT="https://login.microsoftonline.com/<id do tenant>/v2.0" ;;
+      google)    HINT="https://accounts.google.com" ;;
+      oidc)      HINT="https://<fornecedor OpenID Connect>" ;;
+    esac
+    { echo; echo "[sso_${SEC}]"; echo "; entrada única: issuer = ${HINT}"
+      echo "; endereço de retorno a registar no fornecedor: <base_url>/login/sso/${SEC}/callback"
+      echo "issuer ="; echo "client_id ="; echo 'client_secret = ""'; echo "allowed_domains ="
+      echo "auto_create = 0"; echo "skip_2fa = 1"; } >> "$APP_INI"
+    c_ok "Secção [sso_${SEC}] acrescentada a ${APP_INI} (por configurar)"
+  fi
+done
 # v2.3.0: outros fornecedores de IA (desligados até haver chave ou endereço)
 for SEC in openai gemini mistral local; do
   if ! grep -q "^\[${SEC}\]" "$APP_INI"; then

@@ -219,7 +219,46 @@ class OpenAICompat(Base):
                       "usage": usage})
 
 
-for port, h in ((11434, Ollama), (9911, Anthropic), (9912, OpenAICompat)):
+import base64, urllib.parse
+oidc_codes = {}
+oidc_next = {"email": "sso@empresa.pt"}
+
+
+class OIDC(Base):
+    """Fornecedor OpenID Connect falso (9913). /authorize?login_hint=<email> devolve logo o código."""
+    def do_GET(self):
+        u = urllib.parse.urlparse(self.path)
+        q = dict(urllib.parse.parse_qsl(u.query))
+        if u.path == "/.well-known/openid-configuration":
+            return self._j(200, {"issuer": "http://127.0.0.1:9913", "authorization_endpoint": "http://127.0.0.1:9913/authorize",
+                                 "token_endpoint": "http://127.0.0.1:9913/token"})
+        if u.path == "/_next":          # o teste escolhe com que email o "fornecedor" vai responder
+            oidc_next["email"] = q.get("email", "sso@empresa.pt")
+            return self._j(200, {"ok": True})
+        if u.path == "/authorize":
+            code = uuid.uuid4().hex
+            oidc_codes[code] = {"nonce": q.get("nonce"), "email": q.get("login_hint", oidc_next["email"]),
+                                "challenge": q.get("code_challenge"), "client": q.get("client_id")}
+            loc = q["redirect_uri"] + "?" + urllib.parse.urlencode({"code": code, "state": q.get("state", "")})
+            self.send_response(302); self.send_header("Location", loc); self.end_headers(); return
+        self._j(404, {"error": "not_found"})
+
+    def do_POST(self):
+        raw = self.rfile.read(int(self.headers.get("Content-Length", 0) or 0)).decode()
+        f = dict(urllib.parse.parse_qsl(raw))
+        c = oidc_codes.pop(f.get("code", ""), None)
+        if not c or f.get("client_secret") != "segredo-teste":
+            return self._j(400, {"error": "invalid_grant"})
+        ch = base64.urlsafe_b64encode(hashlib.sha256(f.get("code_verifier", "").encode()).digest()).decode().rstrip("=")
+        if ch != c["challenge"]:
+            return self._j(400, {"error": "invalid_grant", "error_description": "PKCE"})
+        b64 = lambda d: base64.urlsafe_b64encode(json.dumps(d).encode()).decode().rstrip("=")
+        claims = {"iss": "http://127.0.0.1:9913", "aud": c["client"], "exp": int(__import__("time").time()) + 300,
+                  "nonce": c["nonce"], "sub": "sub-" + c["email"], "email": c["email"], "email_verified": True, "name": "Pessoa SSO"}
+        self._j(200, {"access_token": "at", "token_type": "Bearer", "id_token": b64({"alg": "RS256"}) + "." + b64(claims) + ".assinatura"})
+
+
+for port, h in ((11434, Ollama), (9911, Anthropic), (9912, OpenAICompat), (9913, OIDC)):
     threading.Thread(target=ThreadingHTTPServer(("127.0.0.1", port), h).serve_forever, daemon=True).start()
 print("fakes ok", flush=True)
 threading.Event().wait()

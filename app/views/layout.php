@@ -13,7 +13,7 @@ $ctx = isset($project['id']) && in_array($view, ['project', 'project_settings', 
 $ctxRole = $ctx['role'] ?? 'dono';
 $settingsViews = ['account', 'account_security', 'totp_setup', 'totp_codes', 'rules'];
 $ctxId = $ctx ? (int) $ctx['id'] : 0;
-$adminViews = ['admin', 'updates', 'prices', 'backups'];
+$adminViews = ['admin', 'updates', 'prices', 'backups', 'audit'];
 $inAdmin = $isAdmin && in_array($view, $adminViews, true);
 $rail = false;   // v2.4.1: a barra lateral fica sempre aberta, também nas conversas
 
@@ -33,6 +33,7 @@ $icon = static function (string $name): string {
         'backups'  => '<ellipse cx="12" cy="6" rx="7.5" ry="2.5"/><path d="M4.5 6v12c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5V6M4.5 12c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5"/>',
         'updates'  => '<path d="M20 12a8 8 0 1 1-2.3-5.7M20 4.5v4h-4"/>',
         'back'     => '<path d="M10 6l-6 6 6 6M4 12h16"/>',
+        'audit'    => '<path d="M5 4.5h14v15H5z"/><path d="M8.5 9h7M8.5 12.5h7M8.5 16h4"/>',
         'teams'    => '<circle cx="9" cy="8.5" r="3"/><path d="M3.5 19c.9-2.9 3-4.3 5.5-4.3s4.6 1.4 5.5 4.3"/><circle cx="16.5" cy="9.5" r="2.5"/><path d="M15.5 14.8c2.3-.3 4.2.9 5 3.7"/>',
         'members'  => '<circle cx="12" cy="8" r="3.5"/><path d="M5 20c1.2-3.4 3.9-5 7-5s5.8 1.6 7 5"/><path d="M19 4v4M17 6h4"/>',
         'lock'     => '<rect x="5" y="10.5" width="14" height="10" rx="1.5"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>',
@@ -66,6 +67,7 @@ $link = static function (string $href, string $label, string $ico, bool $on, str
   <nav class="navgroup" aria-label="Administração">
     <?= $link('/admin', 'Contas e limites', 'account', $view === 'admin') ?>
     <?= $link('/admin/prices', 'Modelos e preços', 'prices', $view === 'prices') ?>
+    <?= $link('/admin/audit', 'Auditoria e alertas', 'audit', $view === 'audit') ?>
     <?= $link('/admin/backups', 'Cópias de segurança', 'backups', $view === 'backups') ?>
     <?= $link('/admin/updates', 'Atualizações', 'updates', $view === 'updates') ?>
   </nav>

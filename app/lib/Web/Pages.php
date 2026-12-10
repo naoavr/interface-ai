@@ -55,7 +55,38 @@ final class Pages
             Http::redirect('/');
         }
         Http::render($this->app, 'login', ['layout' => 'layout_bare', 'title' => 'Entrar',
-            'canReset' => $this->resetAvailable()]);
+            'canReset' => $this->resetAvailable(), 'sso' => (new \IDDMask\Sso($this->app))->providers()]);
+    }
+
+    // ------------------------------------------------------------------
+    // Entrada única (v2.6.0)
+    // ------------------------------------------------------------------
+    public function ssoStart(string $name): void
+    {
+        try {
+            Http::redirectExternal((new \IDDMask\Sso($this->app))->start($name));
+        } catch (UserError $e) {
+            Http::flash('error', $e->getMessage());
+            Http::redirect('/login');
+        }
+    }
+
+    public function ssoCallback(string $name): void
+    {
+        try {
+            $r = (new \IDDMask\Sso($this->app))->callback($name, $_GET);
+        } catch (UserError $e) {
+            Http::flash('error', $e->getMessage());
+            Http::redirect('/login');
+        }
+        if (!$r['skip_2fa'] && $this->app->users()->totpEnabled($r['user_id'])) {
+            session_regenerate_id(true);
+            $_SESSION['pending_uid'] = $r['user_id'];
+            $_SESSION['pending_at'] = time();
+            Http::redirect('/login/2fa');
+        }
+        Http::login($r['user_id']);
+        Http::redirect('/');
     }
 
     // ------------------------------------------------------------------
@@ -1040,6 +1071,97 @@ final class Pages
             $ws->deleteRule($rid);
             return 'Regra apagada.';
         }, '/rules');
+    }
+
+    // ==================================================================
+    // Auditoria e alertas (v2.6.0)
+    // ==================================================================
+    /** @return array{0:string, 1:array, 2:array} WHERE, parâmetros e filtros normalizados */
+    private function auditFilter(): array
+    {
+        $f = ['u' => Http::int('u'), 'p' => Http::int('p'), 'a' => Http::str('a'), 'de' => Http::str('de'), 'ate' => Http::str('ate')];
+        $w = ['1 = 1'];
+        $args = [];
+        if ($f['u']) { $w[] = 'l.user_id = ?'; $args[] = $f['u']; }
+        if ($f['p']) { $w[] = 'l.project_id = ?'; $args[] = $f['p']; }
+        if ($f['a'] !== '' && preg_match('/^[a-z_]{2,40}$/', $f['a'])) { $w[] = 'l.action = ?'; $args[] = $f['a']; } else { $f['a'] = ''; }
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $f['de'])) { $w[] = 'l.created_at >= ?'; $args[] = $f['de']; } else { $f['de'] = ''; }
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $f['ate'])) { $w[] = 'l.created_at < ? + INTERVAL 1 DAY'; $args[] = $f['ate']; } else { $f['ate'] = ''; }
+        return [implode(' AND ', $w), $args, $f];
+    }
+
+    public function audit(): void
+    {
+        Http::requireAdmin($this->app);
+        [$where, $args, $f] = $this->auditFilter();
+        $db = $this->app->db;
+        $page = max(1, Http::int('pg', 1));
+        $total = (int) $db->value("SELECT COUNT(*) FROM audit_log l WHERE {$where}", $args);
+        $rows = $db->all(
+            "SELECT l.id, l.created_at, l.action, l.detail, l.ip, l.user_id, l.project_id, u.email, p.name AS project_name
+             FROM audit_log l LEFT JOIN users u ON u.id = l.user_id LEFT JOIN projects p ON p.id = l.project_id
+             WHERE {$where} ORDER BY l.id DESC LIMIT 100 OFFSET " . (($page - 1) * 100), $args
+        );
+        $alerts = new \IDDMask\Alerts($this->app);
+        $th = [];
+        foreach (\IDDMask\Alerts::RULES as $r => $x) {
+            $th[$r] = $alerts->threshold($r);
+        }
+        Http::render($this->app, 'audit', [
+            'title' => 'Auditoria e alertas', 'rows' => $rows, 'total' => $total, 'page' => $page, 'f' => $f,
+            'users' => $db->all('SELECT id, email FROM users ORDER BY email'),
+            'projects' => $db->all('SELECT id, name FROM projects ORDER BY name'),
+            'actions' => array_column($db->all('SELECT DISTINCT action FROM audit_log ORDER BY action'), 'action'),
+            'alertsList' => $db->all(
+                'SELECT a.*, u.email, p.name AS project_name FROM alerts a LEFT JOIN users u ON u.id = a.user_id
+                 LEFT JOIN projects p ON p.id = a.project_id WHERE a.created_at > UTC_TIMESTAMP() - INTERVAL 30 DAY ORDER BY a.id DESC LIMIT 50'),
+            'thresholds' => $th, 'alertEmails' => $this->app->setting('alert_emails', ''),
+            'recipients' => $alerts->recipients(), 'mailOk' => $this->app->mailer()->configured(),
+        ]);
+    }
+
+    /** CSV com os mesmos filtros (máx. 100 000 linhas). Células que começam por = + - @ levam ' à frente. */
+    public function auditCsv(): void
+    {
+        $me = Http::requireAdmin($this->app);
+        [$where, $args] = $this->auditFilter();
+        session_write_close();
+        $this->app->audit($me['id'], null, 'audit_exported');
+        header('Content-Type: text/csv; charset=utf-8');
+        header('Content-Disposition: attachment; filename="iddmask-auditoria-' . gmdate('Ymd-His') . '.csv"');
+        header('Cache-Control: no-store');
+        $out = fopen('php://output', 'w');
+        fwrite($out, "\xEF\xBB\xBF");
+        fputcsv($out, ['id', 'data_utc', 'acao', 'utilizador', 'projeto_id', 'projeto', 'ip', 'detalhe'], ';', '"', '');
+        $safe = static fn($v) => is_string($v) && $v !== '' && strpbrk($v[0], "=+-@\t\r") !== false ? "'" . $v : $v;
+        $stmt = $this->app->db->pdo()->prepare(
+            "SELECT l.id, l.created_at, l.action, u.email, l.project_id, p.name AS project_name, l.ip, l.detail
+             FROM audit_log l LEFT JOIN users u ON u.id = l.user_id LEFT JOIN projects p ON p.id = l.project_id
+             WHERE {$where} ORDER BY l.id DESC LIMIT 100000"
+        );
+        $stmt->execute($args);
+        while ($r = $stmt->fetch(\PDO::FETCH_ASSOC)) {
+            $r['ip'] = $r['ip'] !== null ? (string) @inet_ntop($r['ip']) : '';
+            fputcsv($out, array_map($safe, array_values($r)), ';', '"', '');
+        }
+        fclose($out);
+        exit;
+    }
+
+    public function alertsSave(): void
+    {
+        $me = Http::requireAdmin($this->app);
+        $this->action(function () use ($me) {
+            foreach (array_keys(\IDDMask\Alerts::RULES) as $r) {
+                $this->app->db->run('INSERT INTO settings (k, v) VALUES (?, ?) ON DUPLICATE KEY UPDATE v = VALUES(v)',
+                    ['alert_' . $r, (string) max(0, min(100000, Http::int('t_' . $r)))]);
+            }
+            $emails = implode(', ', array_filter(array_map('trim', explode(',', Http::str('emails'))),
+                static fn($e) => filter_var($e, FILTER_VALIDATE_EMAIL)));
+            $this->app->db->run("INSERT INTO settings (k, v) VALUES ('alert_emails', ?) ON DUPLICATE KEY UPDATE v = VALUES(v)", [$emails]);
+            $this->app->audit($me['id'], null, 'alerts_updated');
+            return 'Alertas guardados.';
+        }, '/admin/audit#alertas');
     }
 
     // ==================================================================

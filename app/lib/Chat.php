@@ -94,6 +94,7 @@ TXT;
         $policies = Policies::of($project);
         $hit = Policies::check($qMasked, $policies);
         if ($hit['block']) {
+            $this->app->audit($this->ws->userId, $projectId, 'policy_blocked', ['types' => $hit['block']]);
             throw new UserError('Este projeto não permite enviar à IA: ' . Policies::labels($hit['block']) . '. Retire esses dados da pergunta.');
         }
         if ($hit['warn'] && empty($opt['confirm'])) {
